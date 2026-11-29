@@ -244,7 +244,8 @@ function detailCard(r, urls) {
     ${r.msg ? `<div class="quote">“${esc(r.msg)}”</div>` : ''}
     ${urls.length ? `<div class="thumbs">${urls.map((u, i) => `<img src="${u}" data-act="photo" data-i="${i}" alt="현장 사진">`).join('')}</div>` : ''}`;
 }
-const replyBtns = r => `<div class="replies">${replySet(r).map(x => `<button class="rp${x.alt ? ' alt' : ''}" data-act="reply" data-k="${x.k}">${x.t}${x.max ? `<em>최대 ${x.max}분</em>` : ''}</button>`).join('')}</div>`;
+const canCall = () => myMem().call_type !== 'none';
+const replyBtns = r => `<div class="replies">${replySet(r).filter(x => !x.call || canCall()).map(x => `<button class="rp${x.alt ? ' alt' : ''}" data-act="reply" data-k="${x.k}">${x.t}${x.max ? `<em>최대 ${x.max}분</em>` : ''}</button>`).join('')}</div>`;
 const statusLines = () => [statusText(car), leaveText(car)].filter(Boolean);
 const NAV = on => `<nav class="nav">${[['home', '홈'], ['parking', '주차기록'], ['records', '요청기록'], ['manage', '관리']].map(([k, t]) => `<button class="${on === k ? 'on' : ''}" data-act="tab" data-k="${k}">${t}</button>`).join('')}</nav>`;
 const parkWhere = p => [p.place, [p.floor, p.spot].filter(Boolean).join(' ')].filter(Boolean).join(', ');
@@ -768,7 +769,7 @@ function renderOv(force) {
   const k = curOvKey(); if (!force && k === ovKey) return;
   const same = ovKey.split('|')[0] === k.split('|')[0], keepY = same ? ($('.ov-body')?.scrollTop || 0) : 0; ovKey = k;
   OV.innerHTML = ov === 'signup' ? signupOv() : ov === 'sticker' ? stickerOv() : ov === 'set' ? setOv() : ov === 'status' ? statusOv() : ov === 'park' && pkOpen ? parkOv()
-    : ov === 'chat' ? chatOvHTML(`${whoWith()} 메시지`, `${KIND_LABEL[active.kind]}, 메시지에는 번호가 보이지 않아요`, QUICK_OF(active, 'o'), freeInput)
+    : ov === 'chat' ? chatOvHTML(`${whoWith()} 메시지`, `${KIND_LABEL[active.kind]}, 메시지에는 번호가 보이지 않아요`, QUICK_OF(active, 'o').filter(t => t !== '전화 주세요' || canCall()), freeInput)
     : ov === 'photo' ? photoOvHTML(photoList, photoI) : ov === 'cars' ? carsOv() : ov === 'members' ? membersOv()
     : ov === 'join' ? joinOv() : ov === 'fwd' ? fwdOv() : ov === 'caredit' ? carEditOv() : '';
   if (keepY) { const ob = $('.ov-body'); if (ob) ob.scrollTop = keepY; }

@@ -80,22 +80,27 @@ const REPLY_SETS = {
     { k: 'soon', t: '5분 내로 갈게요', sub: '최대 10분', min: 5, max: 10, icon: '' },
     { k: 'ten', t: '10분 내로 갈게요', sub: '최대 15분', min: 10, max: 15, icon: '' },
     { k: 'neutral', t: '중립이에요, 살살 밀어 주세요', sub: '', min: 0, icon: '' },
+    { k: 'call_me', t: '전화 주세요', sub: '바로 전화 연결', min: 0, call: true, icon: '' },
     { k: 'cant', t: '지금은 못 가요', sub: '', min: 0, icon: '', alt: true }],
   acc: [
     { k: 'acc_go', t: '확인했어요, 5분 내로 갈게요', sub: '최대 10분', min: 5, max: 10, icon: '' },
     { k: 'acc_call', t: '확인했어요, 전화드릴게요', min: 0, icon: '' },
-    { k: 'acc_wait', t: '10분 내로 갈게요, 기다려 주세요', sub: '최대 15분', min: 10, max: 15, icon: '' }],
+    { k: 'acc_wait', t: '10분 내로 갈게요, 기다려 주세요', sub: '최대 15분', min: 10, max: 15, icon: '' },
+    { k: 'call_me', t: '전화 주세요', sub: '바로 전화 연결', min: 0, call: true, icon: '' }],
   bb: [
     { k: 'bb_check', t: '확인해 볼게요', min: 0, icon: '' },
     { k: 'bb_send', t: '영상이 있어요, 연락드릴게요', min: 0, icon: '' },
+    { k: 'call_me', t: '전화 주세요', sub: '바로 전화 연결', min: 0, call: true, icon: '' },
     { k: 'bb_none', t: '그 시간 영상이 없어요', min: 0, icon: '', alt: true }],
   etcUrgent: [
     { k: 'etc_go', t: '5분 내로 가 볼게요', sub: '최대 10분', min: 5, max: 10, icon: '' },
     { k: 'etc_report', t: '신고 부탁드려요 (112·119)', min: 0, icon: '' },
+    { k: 'call_me', t: '전화 주세요', sub: '바로 전화 연결', min: 0, call: true, icon: '' },
     { k: 'etc_thx', t: '알려 주셔서 감사해요', min: 0, icon: '', alt: true }],
   etc: [
     { k: 'etc_go', t: '5분 내로 가 볼게요', sub: '최대 10분', min: 5, max: 10, icon: '' },
     { k: 'etc_thx', t: '확인했어요, 감사해요', min: 0, icon: '' },
+    { k: 'call_me', t: '전화 주세요', sub: '바로 전화 연결', min: 0, call: true, icon: '' },
     { k: 'etc_known', t: '이미 알고 있어요', min: 0, icon: '', alt: true }]
 };
 const replySet = r => r.kind === 'etc' ? (r.level === 'urgent' ? REPLY_SETS.etcUrgent : REPLY_SETS.etc)
@@ -112,10 +117,10 @@ const QUICK = {
   rAcc: ['정말 죄송합니다', '차 옆에서 기다릴게요', '보험 접수할게요', '사진 더 보내 드릴까요?', '연락 기다릴게요'],
   rBb: ['연락 기다릴게요', '영상 받을 방법을 알려 주세요', '급하지 않아요, 편할 때 확인해 주세요', '감사합니다'],
   rEtc: ['확인 부탁드려요', '사진 보내 드릴까요?', '신고했어요', '감사합니다'],
-  o: ['거의 다 왔어요', '엘리베이터 기다리는 중이에요', '조금만 기다려 주세요', '차 옮겼어요', '죄송합니다, 금방 갈게요'],
-  oAcc: ['알려 주셔서 감사해요', '지금 내려가고 있어요', '보험사 연락처 보내 주세요', '잠시만 기다려 주세요', '전화드릴게요'],
-  oBb: ['확인해서 연락드릴게요', '전화번호로 연락드릴게요', '영상이 없네요, 죄송해요', '보험사·경찰에 요청해 주세요'],
-  oEtc: ['알려 주셔서 감사해요', '지금 가 볼게요', '이미 알고 있어요', '신고 부탁드려요']
+  o: ['전화 주세요', '거의 다 왔어요', '엘리베이터 기다리는 중이에요', '조금만 기다려 주세요', '차 옮겼어요', '죄송합니다, 금방 갈게요'],
+  oAcc: ['전화 주세요', '알려 주셔서 감사해요', '지금 내려가고 있어요', '보험사 연락처 보내 주세요', '잠시만 기다려 주세요', '전화드릴게요'],
+  oBb: ['전화 주세요', '확인해서 연락드릴게요', '전화번호로 연락드릴게요', '영상이 없네요, 죄송해요', '보험사·경찰에 요청해 주세요'],
+  oEtc: ['전화 주세요', '알려 주셔서 감사해요', '지금 가 볼게요', '이미 알고 있어요', '신고 부탁드려요']
 };
 const quickFor = (r, side) => ({ move: '', acc: 'Acc', bb: 'Bb', etc: 'Etc' }[r.kind] || '');
 const QUICK_OF = (r, side) => QUICK[side + quickFor(r)] || QUICK[side];

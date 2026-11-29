@@ -102,12 +102,14 @@ const label = () => `${info.plate_masked} ${carDesc(info)}`.trim();
 /* 전화걸기 제한 (서버 call_number와 같은 규칙, 폰 시계 차이를 감안해 2초 여유)
    · 답장 전: 차주가 call_delay초 안에 답하지 않으면 열림
    · 답장 후: 약속한 최대 시간이 지나거나, 내가 보낸 메시지(또는 '안 돼요' 알림)에 1분 동안 답이 없으면 열림 */
+const ownerAsksCall = () => cur && (cur.reply === 'call_me' || msgs.some(m => m.sender === 'o' && m.text === '전화 주세요'));
 function callGate() {
   if (!info || info.call_type === 'none' || !cur) return { st: 'none' };
   const now = Date.now(), M = 2000, d = (info.call_delay ?? 30) * 1000, made = +new Date(cur.created_at);
+  if (ownerAsksCall()) return { st: 'open' };
   if (!cur.replied_at) { const left = made + d + M - now; return left > 0 ? { st: 'wait', left } : { st: 'open' }; }
   const rep = +new Date(cur.replied_at);
-  if (rep - made >= d) return { st: 'open' };
+  if (rep - made >= d || ownerAsksCall()) return { st: 'open' };
   const waits = [], rp = REP(cur.reply);
   if (rp?.max) { const left = rep + rp.max * 60000 + M - now; if (left <= 0) return { st: 'open' }; waits.push(left); }
   if (cur.status === 'ringing' && cur.feedback_at) { const left = +new Date(cur.feedback_at) + 60000 + M - now; if (left <= 0) return { st: 'open' }; waits.push(left); }
@@ -264,6 +266,7 @@ const V = {
       ${sayHTML([rp.t], took, 'big')}
       ${rp.min ? `<div class="clock" id="r-cd">--:--</div><p class="lead">도착 예상까지${rp.max ? ` · 최대 ${rp.max}분` : ''}</p>` : ''}
       ${cur.reply === 'acc_call' ? '<p class="lead">차주가 곧 전화할 거예요.</p>' : ''}
+      ${cur.reply === 'call_me' && info.call_type !== 'none' ? '<p class="lead">차주가 전화를 부탁했어요. 아래 전화 버튼을 눌러 주세요.</p><button class="btn primary" data-act="dial">차주에게 전화 걸기</button>' : ''}
       ${cur.reply === 'etc_report' ? `<p class="lead">차주가 신고를 부탁했어요.</p>${telBtns(ETC[cur.sub]?.tel || 'both')}` : ''}
       ${cur.reply === 'cant' ? '<p class="lead">지금은 바로 오기 어렵다고 해요. 메시지나 전화로 이야기해 보세요.</p>' : ''}
       <div class="spacer"></div>
