@@ -36,6 +36,7 @@ const isSamsung = /SamsungBrowser/.test(navigator.userAgent);
   const q = new URLSearchParams(location.search);
   if (!q.get('fcm')) return;
   try {
+    sessionStorage.setItem('jg-native', '1');   // 앱으로 연 동안만 '앱 모드' (앱을 지운 뒤 크롬에서 열면 웹 알림으로)
     localStorage.setItem('jg-fcm', q.get('fcm'));
     localStorage.setItem('jg-np', q.get('np') || '1');
     localStorage.setItem('jg-fs', q.get('fs') || '1');
@@ -44,7 +45,7 @@ const isSamsung = /SamsungBrowser/.test(navigator.userAgent);
   history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
 })();
 const nativeToken = () => { try { return localStorage.getItem('jg-fcm') || ''; } catch (e) { return ''; } };
-const isNativeApp = () => !!nativeToken();
+const isNativeApp = () => { try { return sessionStorage.getItem('jg-native') === '1' && !!nativeToken(); } catch (e) { return false; } };
 /* 앱 알림 등록: 서버에 FCM 토큰 저장 + 이 폰의 웹 알림 구독은 정리(중복 알림 방지) */
 async function registerFcm(uid) {
   const t = nativeToken(); if (!t) return false;
