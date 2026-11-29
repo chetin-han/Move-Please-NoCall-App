@@ -53,7 +53,7 @@ async function boot() {
     legacy = !!data?.length; u = null;
   }
   me = u;
-  if (!me) { render(); if (authErr) toast(errText(authErr), 5000); return; }
+  if (!me) { render(); backGuard(); if (authErr) toast(errText(authErr), 5000); return; }
   pState = await refreshP();
   if (isNativeApp()) { try { await registerFcm(me.id); } catch (e) { } pState = localStorage.getItem('jg-np') === '0' ? 'app-off' : 'on'; }
   else if (pState === 'on') { try { await syncPush(me.id); } catch (e) { } }
@@ -61,14 +61,40 @@ async function boot() {
   await loadCars();
   if (joinCode) await openJoin(joinCode);
   if (car) { await loadActive(); subscribe(); await handleParams(); loadParks().then(() => { if (!active && view === 'home') render(); }); }
+  try { if (sessionStorage.getItem('jg-open') === 'notif') { sessionStorage.removeItem('jg-open'); if (car && !active) { await loadMembers(); view = 'notif'; } } } catch (e) { }
   render();
   booted = true;
+  backGuard();
+  checkReg().then(() => { if (view === 'manage' || view === 'notif') render(true); });
   setInterval(tick, 500);
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden || !me) return;
     pState = await refreshP(); await loadCars(); if (car) await loadActive(); render();
   });
 }
+/* 휴대폰 '뒤로' 버튼: 앱 안에서는 이전 화면으로, 첫 화면에서는 한 번 더 눌러야 닫힘
+   - 주소 기록에 '지킴이' 한 칸을 얹어 두고, 뒤로가 눌리면(popstate) 앱 안에서 처리한 뒤 다시 얹음 */
+let guarded = false, backArmT = null;
+function backGuard() { if (!guarded) { history.pushState({ jg: 1 }, ''); guarded = true; } }
+function goBackInApp() {
+  if (ov) {
+    if (ov === 'signup' && su && su.i > 0) su.i--;
+    else { ov = null; if (join) join = null; }
+    renderOv(); return true;
+  }
+  if (!me || !car || active) return false;
+  if (view === 'record') { view = 'records'; rec = null; render(); return true; }
+  if (view === 'notif') { view = 'manage'; render(); return true; }
+  if (view !== 'home') { view = 'home'; rec = null; render(); scrollTo(0, 0); return true; }
+  return false;
+}
+window.addEventListener('popstate', () => {
+  guarded = false;
+  if (goBackInApp()) { backGuard(); return; }
+  toast('한 번 더 누르면 저기요가 닫혀요', 2200);
+  clearTimeout(backArmT);
+  backArmT = setTimeout(backGuard, 2300);   // 2초 안에 다시 누르지 않으면 원래대로
+});
 /* 구글 로그인 뒤 주소에 붙어 오는 값 정리 (초대 코드 등은 남김) */
 function cleanAuthParams() {
   const u = new URL(location.href);
@@ -321,42 +347,64 @@ const W = {
       ${NAV('home')}`;
   },
 
-  /* 관리: 차량 · 전화걸기 제한 · 알림 · 계정 · 기타 */
+  /* 관리: 차량 · 전화걸기 제한 · 알림 · 계정 · 기타 (각 줄은 눌러서 들어가는 버튼) */
   manage: () => {
     const mm = myMem(), owner = car.my_role === 'owner', full = isFull(), live = members.filter(liveMem).length;
-    const SR = (k, v, act, btn) => `<div class="setrow"><div><span class="k">${k}</span><span class="v">${v}</span></div>${act ? `<button data-act="${act}">${btn}</button>` : ''}</div>`;
     const DL = [0, 10, 20, 30, 40, 50, 60], d = car.call_delay ?? 30;
-    const native = isNativeApp();
-    const pTxt = native ? (pState === 'on' ? '켜짐 · 요청이 오면 전화처럼 울려요' : '꺼짐 · 휴대폰 설정 → 애플리케이션 → 저기요 → 알림을 허용해 주세요') : { on: '켜짐 · 요청이 오면 진동과 함께 알려 드려요', denied: '차단됨 · 폰 설정 → 앱 → 저기요(또는 크롬) → 알림에서 허용해 주세요', unsupported: '이 브라우저는 알림을 지원하지 않아요' }[pState] || '꺼짐 · 켜야 앱을 닫아도 요청을 받아요';
+    const bad = notifChecks().filter(c => c.ok === false).length;
     return `${OBAR(carChip())}
       <h2 class="big" style="margin-top:8px">관리</h2>
       <div class="h">차량 관리</div>
       <div class="mcar">${plateHTML(car.plate, 'mid')}<div class="tx"><b>${esc(car.nickname || '애칭 없음')}</b><span>${esc(carDesc(car) || '모델 정보 없음')}</span></div></div>
-      ${owner ? SR('차량 정보', '', 'car-edit', '바꾸기') : ''}
-      ${SR('내 차량', `${cars.length}대 · 1인 최대 3대`, 'cars', '보기·추가')}
-      ${full ? SR('함께 쓰는 사람', `${live}명 · 요청은 받는 사람 1명에게만 가요`, 'members', '관리') : ''}
-      ${SR('내 QR 스티커', '인쇄용 PDF · 이미지 저장', 'sticker', '열기')}
+      <div class="menu">
+        ${owner ? MI('car-edit', '', '차량 정보') : ''}
+        ${MI('cars', '', '내 차량', `${cars.length}대 · 1인 최대 3대`)}
+        ${full ? MI('members', '', '함께 쓰는 사람', `${live}명 · 요청은 받는 사람 1명에게만 가요`) : ''}
+        ${MI('sticker', '', '내 QR 스티커', '인쇄용 PDF · 이미지 저장')}
+      </div>
       ${full ? `<div class="h">전화걸기 제한</div>
       <p class="muted" style="line-height:1.55">개인정보 보호를 위해, 차주가 정한 시간 안에 답하지 않을 때만 요청자에게 전화 걸기가 열려요. 메시지와 119·112 신고는 항상 쓸 수 있어요.</p>
       <div class="chips c4" style="margin-top:8px">${DL.map(x => `<button class="chip${d === x ? ' on' : ''}" data-act="set-delay" data-k="${x}">${x === 0 ? '바로' : x + '초'}</button>`).join('')}</div>
       <p class="muted" style="margin-top:6px">지금 설정: ${d === 0 ? '처음부터 전화 걸기 가능' : `${d}초 안에 답이 없으면 전화 걸기 가능`}</p>` : ''}
-      <div class="h">알림 설정</div>
-      ${SR('폰 알림', pTxt, pState === 'on' || native ? '' : 'enable-push', '켜기')}
-      ${native && localStorage.getItem('jg-fs') === '0' ? '<div class="tipbox">잠금화면에서도 전화처럼 크게 띄우려면 휴대폰 설정 → 애플리케이션 → 저기요 → <b>전체 화면 알림 허용</b>을 켜 주세요.</div>' : ''}
-      ${!native && isSamsung && pState !== 'on' ? `<div class="warnbox"><b>삼성 인터넷으로 실행되고 있어 알림이 오지 않아요.</b><br>휴대폰 <b>설정 → 애플리케이션 → 기본 앱 선택 → 브라우저 앱</b>을 <b>Chrome</b>으로 바꾼 뒤, 저기요 앱을 완전히 닫았다가 다시 열고 [켜기]를 눌러 주세요.</div>` : ''}
-      ${native ? '' : '<p class="muted" id="o-pdiag" style="font-size:11.5px;line-height:1.5;margin-top:2px"></p>'}
-      ${testUntil > Date.now() ? `<div class="okline" id="o-test">지금 홈 화면으로 나가 보세요 · <b id="o-test-n">${Math.ceil((testUntil - Date.now()) / 1000)}</b>초 뒤 시험 알림이 울려요</div>`
-        : `<button class="btn soft sm" data-act="test-delay">10초 뒤 시험 알림 받기</button>
-      <p class="muted" style="margin-top:6px;line-height:1.5">누른 뒤 홈 화면으로 나가 보세요. 10초 뒤 알림이 울리면 준비 완료예요.</p>`}
-      <div class="h">계정 관리</div>
-      ${SR('내 이름 · 전화 연결 번호', `${esc(mm.name || '-')} · ${CALL_LABEL[mm.call_type] || ''}${mm.call_type === 'none' ? '' : ' ' + esc(mm.phone || '')}`, 'open-set', '바꾸기')}
-      ${SR('로그인 계정', `구글 · ${esc(me.email || '')}`, '', '')}
-      <div class="h">기타</div>
-      <div class="mlinks">
-        <button data-act="doc" data-k="install.html">설치·알림 안내</button><button data-act="doc" data-k="home.html">저기요 소개</button><button data-act="doc" data-k="terms.html">이용약관</button><button data-act="doc" data-k="privacy.html">개인정보처리방침</button>
-        ${owner ? '<button data-act="car-del">이 차량 삭제</button>' : '<button data-act="car-leave">이 차량에서 나가기</button>'}
-        <button data-act="logout">로그아웃</button><button data-act="del-account" class="warn">계정 탈퇴</button>
+      <div class="h">알림</div>
+      <div class="menu">
+        ${MI('notif', '', '알림 설정', bad ? `<span class="st bad">점검 필요 ${bad}개</span>` : '<span class="st ok">정상</span> · 상태 점검 · 시험 알림')}
       </div>
+      <div class="h">계정 관리</div>
+      <div class="menu">
+        ${MI('open-set', '', '내 이름 · 전화 연결 번호', `${esc(mm.name || '-')} · ${CALL_LABEL[mm.call_type] || ''}${mm.call_type === 'none' ? '' : ' ' + esc(mm.phone || '')}`)}
+        <div class="mi static"><span class="tx"><span class="k">로그인 계정</span><span class="v">구글 · ${esc(me.email || '')}</span></span></div>
+      </div>
+      <div class="h">기타</div>
+      <div class="menu">
+        ${MI('doc', 'install.html', '설치·알림 안내')}${MI('doc', 'home.html', '저기요 소개')}${MI('doc', 'terms.html', '이용약관')}${MI('doc', 'privacy.html', '개인정보처리방침')}
+      </div>
+      <div class="menu" style="margin-top:12px">
+        ${owner ? MI('car-del', '', '이 차량 삭제', '', 'warn') : MI('car-leave', '', '이 차량에서 나가기', '', 'warn')}
+        ${MI('logout', '', '로그아웃')}${MI('del-account', '', '계정 탈퇴', '', 'warn')}
+      </div>
+      ${NAV('manage')}`;
+  },
+
+  /* 관리 → 알림 설정: 다른 앱처럼 하위 화면. 받는 데 필요한 것들을 하나씩 점검 */
+  notif: () => {
+    const native = isNativeApp(), list = notifChecks(), bad = list.filter(c => c.ok === false).length;
+    const row = c => `<div class="chk ${c.ok === true ? 'ok' : c.ok === false ? 'bad' : 'wait'}">
+        <span class="ic" aria-hidden="true">${c.ok === true ? '✓' : c.ok === false ? '!' : '…'}</span>
+        <div class="tx"><b>${c.t}</b><span>${c.ok === true ? c.okText : c.ok === false ? c.badText : c.waitText || '확인하는 중이에요'}</span></div>
+        ${c.ok === false && c.btn ? c.btn : ''}</div>`;
+    return `<div class="appbar"><button class="back" data-act="tab" data-k="manage" aria-label="뒤로">‹</button>알림 설정</div>
+      <div class="sumline ${bad ? 'bad' : 'ok'}">${bad ? `점검이 필요한 항목이 ${bad}개 있어요` : '요청이 오면 바로 알려 드릴 수 있어요'}</div>
+      <div class="h">상태 점검</div>
+      <div class="chks">${list.map(row).join('')}</div>
+      ${native ? `<div class="tipbox"><b>삼성 갤럭시라면 한 가지 더</b><br>며칠 안 쓴 앱은 휴대폰이 스스로 '절전 앱'으로 바꿀 수 있어요. 설정 → 배터리 → 백그라운드 사용 제한 → <b>절전 예외 앱</b>에 저기요를 추가해 두면 확실해요.</div>`
+        : isIOS ? `<div class="tipbox"><b>아이폰 알림을 놓치지 않으려면</b><br>설정 → 알림 → 저기요에서 배너 스타일을 <b>지속적</b>으로, 집중 모드를 쓴다면 저기요를 <b>허용된 앱</b>에 넣어 주세요.</div>`
+        : /Android/.test(navigator.userAgent) ? `<div class="tipbox"><b>안드로이드라면 저기요 앱을 설치해 보세요</b><br>앱으로 쓰면 요청이 전화처럼 울리고, 잠금화면에도 크게 떠요.<br><button class="btn soft sm" style="margin-top:8px" data-act="doc" data-k="install.html">설치 안내 보기</button></div>` : ''}
+      <div class="h">시험 알림</div>
+      ${testUntil > Date.now() ? `<div class="okline" id="o-test">지금 홈 화면으로 나가 보세요 · <b id="o-test-n">${Math.ceil((testUntil - Date.now()) / 1000)}</b>초 뒤 시험 알림이 울려요</div>`
+        : `<button class="btn soft" data-act="test-delay">10초 뒤 시험 알림 받기</button>
+      <p class="muted" style="margin-top:6px;line-height:1.5">누른 뒤 홈 화면으로 나가거나 화면을 꺼 보세요. 10초 뒤 알림이 울리면 준비 완료예요.</p>`}
+      ${native ? '<p class="fine">휴대폰 설정을 바꾸고 돌아오면 상태를 다시 확인해요.</p>' : ''}
       ${NAV('manage')}`;
   },
 
@@ -452,6 +500,43 @@ const W = {
     ${recordDetailHTML(rec.r, rec.msgs, 'o', car.plate, rec.urls)}`
 };
 
+/* 관리 화면의 메뉴 한 줄 (버튼 모양, 오른쪽 › ) — value는 이미 안전하게 만든 HTML */
+function MI(act, k, label, value, cls) {
+  return `<button class="mi${cls ? ' ' + cls : ''}" data-act="${act}"${k ? ` data-k="${k}"` : ''}><span class="tx"><span class="k">${label}</span>${value ? `<span class="v">${value}</span>` : ''}</span></button>`;
+}
+/* 알림 받는 데 필요한 것 점검: ok true(정상) / false(점검 필요) / null(확인 중·알 수 없음) */
+let regOK = null;
+async function checkReg() {
+  try {
+    let ep = '';
+    if (isNativeApp()) ep = 'fcm:' + nativeToken();
+    else { const reg = await navigator.serviceWorker?.getRegistration(); const s = reg && await reg.pushManager.getSubscription(); ep = s?.endpoint || ''; }
+    if (!ep) { regOK = false; return; }
+    const { data, error } = await sb.from('push_subs').select('id').eq('endpoint', ep).eq('user_id', me.id).limit(1);
+    regOK = error ? null : !!data?.length;
+  } catch (e) { regOK = null; }
+}
+function notifChecks() {
+  const out = [], native = isNativeApp(), canOpen = native && appAtLeast('2.1.0');
+  const open = (to, t) => canOpen ? `<a class="btn soft sm fix" href="${appSettingsUrl(to)}">${t || '설정 열기'}</a>` : '';
+  const ls = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  if (native) {
+    out.push({ t: '알림 허용', ok: ls('jg-np') !== '0', okText: '요청이 오면 전화처럼 울려요', badText: canOpen ? '알림이 꺼져 있어요. 켜야 요청을 받을 수 있어요' : '휴대폰 설정 → 애플리케이션 → 저기요 → 알림을 켜 주세요', btn: open('notif') });
+    out.push({ t: '배터리 제한 없음', ok: ls('jg-bo') === '1' ? true : ls('jg-bo') === '0' ? false : null, okText: '절전 때문에 알림이 늦게 오지 않아요', badText: canOpen ? '절전 때문에 앱을 열어야 알림이 올 수 있어요' : '휴대폰 설정 → 애플리케이션 → 저기요 → 배터리 → 제한 없음', waitText: '새 버전 앱(2.1.0)에서 확인할 수 있어요. 지금은 휴대폰 설정 → 애플리케이션 → 저기요 → 배터리를 제한 없음으로 해 두세요', btn: open('battery', '허용하기') });
+    out.push({ t: '잠금화면에 크게 띄우기', ok: ls('jg-fs') !== '0', okText: '잠금화면에서도 전화처럼 크게 떠요', badText: canOpen ? '꺼져 있으면 잠금화면에서 작은 알림으로만 와요' : '휴대폰 설정 → 애플리케이션 → 저기요 → 전체 화면 알림 허용', btn: open('fullscreen') });
+  } else {
+    const perm = 'Notification' in window ? Notification.permission : 'none';
+    if (isIOS && !isStandalone) out.push({ t: '홈 화면 앱으로 실행', ok: false, badText: '아이폰은 Safari에서 홈 화면에 추가한 저기요로 열어야 알림을 받아요', btn: '<button class="btn soft sm fix" data-act="doc" data-k="install.html">방법 보기</button>' });
+    if (isSamsung) out.push({ t: '크롬으로 실행', ok: false, badText: '삼성 인터넷으로는 알림이 오지 않아요. 설정 → 애플리케이션 → 기본 앱 선택 → 브라우저 앱을 Chrome으로 바꿔 주세요' });
+    out.push({ t: '알림 허용', ok: pState === 'on',
+      okText: '요청이 오면 진동과 함께 알려 드려요',
+      badText: perm === 'denied' ? '알림이 차단돼 있어요. 휴대폰 설정 → 앱 → 저기요(또는 크롬) → 알림을 허용해 주세요' : pState === 'unsupported' ? '이 브라우저는 알림을 지원하지 않아요' : '알림을 켜야 앱을 닫아도 요청을 받아요',
+      btn: perm !== 'denied' && pState !== 'unsupported' ? '<button class="btn soft sm fix" data-act="enable-push">켜기</button>' : '' });
+  }
+  out.push({ t: '서버 연결', ok: regOK, okText: '이 휴대폰이 알림 받을 곳으로 등록돼 있어요', badText: '이 휴대폰이 아직 등록되지 않았어요', btn: '<button class="btn soft sm fix" data-act="re-reg">다시 연결</button>' });
+  return out;
+}
+
 function render(keepScroll) {
   const y = scrollY;
   let h, cls = 'app';
@@ -459,13 +544,13 @@ function render(keepScroll) {
   else if (view === 'records' && !active) h = W.records();
   else if (view === 'parking' && !active) h = W.parking();
   else if (view === 'manage' && !active) h = W.manage();
+  else if (view === 'notif' && !active) h = W.notif();
   else if (view === 'record' && rec && !active) h = W.record();
   else if (!active) h = W.idle();
   else if (active.status === 'ringing') { cls = active.level === 'urgent' ? 'app ring alert' : 'app ring'; h = W.ring(); }
   else if (active.status === 'resolving') h = W.resolving();
   else h = W.replied();
   APP.className = cls; APP.innerHTML = h;
-  if ($('#o-pdiag')) pushDiag().then(d => setText('#o-pdiag', `진단: 권한 ${d.perm} · 구독 ${d.sub} · ${d.br} ${d.app}로 실행 · 마지막 시도 ${d.last}`));
   if (keepScroll) scrollTo(0, y);
   updateMsgs(); renderOv(); tick();
 }
@@ -481,7 +566,7 @@ function tick() {
   if (testUntil) {
     const n = Math.ceil((testUntil - Date.now()) / 1000);
     if (n > 0) setText('#o-test-n', n);
-    else { testUntil = 0; if (view === 'manage' && !active) render(true); }
+    else { testUntil = 0; if (view === 'notif' && !active) render(true); }
   }
   if (!active || view !== 'home') return;
   if (active.status === 'ringing') {
@@ -1028,7 +1113,7 @@ document.addEventListener('click', async e => {
       if (ov === 'signup') { su.pushMsg = msg; renderOv(true); } else toast(msg, 4000);
       break;
     }
-    case 'enable-push': { const r = await enablePush(me.id); pState = await refreshP(); toast(r.ok ? '알림이 켜졌어요. 관리 탭에서 시험 알림을 받아 보세요' : pushWhy(r.why), 4500); render(true); break; }
+    case 'enable-push': { const r = await enablePush(me.id); pState = await refreshP(); await checkReg(); toast(r.ok ? (view === 'notif' ? '알림이 켜졌어요. 아래에서 시험 알림을 받아 보세요' : '알림이 켜졌어요. 관리 → 알림 설정에서 시험 알림을 받아 보세요') : pushWhy(r.why), 4500); render(true); break; }
     /* 차량 전환 · 함께 쓰기 */
     case 'cars': ov = 'cars'; renderOv(); break;
     case 'car-pick': {
@@ -1130,6 +1215,12 @@ document.addEventListener('click', async e => {
       if (error) { toast('저장하지 못했어요: ' + errText(error)); break; }
       car.call_delay = v; toast(v === 0 ? '요청자가 처음부터 전화할 수 있어요' : `${v}초 안에 답이 없을 때만 전화 걸기가 열려요`); render(true); break;
     }
+    case 'notif': view = 'notif'; render(); scrollTo(0, 0); await checkReg(); if (view === 'notif') render(true); break;
+    case 're-reg': {
+      if (isNativeApp()) { try { await sb.from('push_subs').delete().eq('endpoint', 'fcm:' + nativeToken()); await registerFcm(me.id); } catch (e) { } }
+      else { const r = await enablePush(me.id); if (!r.ok) toast(pushWhy(r.why), 4500); pState = await refreshP(); }
+      await checkReg(); toast(regOK ? '다시 연결했어요' : '연결하지 못했어요. 잠시 뒤 다시 해 주세요'); render(true); break;
+    }
     case 'test-delay': {
       if (pState !== 'on') { const r0 = await enablePush(me.id); pState = await refreshP(); if (!r0.ok) { toast(pushWhy(r0.why), 4500); render(true); break; } }
       const r = await notify('test', null, { delay: 10 });
@@ -1141,7 +1232,7 @@ document.addEventListener('click', async e => {
     case 'tab':
       if (k === 'home') { view = 'home'; rec = null; render(); scrollTo(0, 0); }
       else if (k === 'records') await openRecords(0);
-      else if (k === 'manage') { await loadMembers(); pState = await refreshP(); view = 'manage'; render(); scrollTo(0, 0); }
+      else if (k === 'manage') { const from = view; await loadMembers(); pState = await refreshP(); view = 'manage'; render(); if (from !== 'notif') scrollTo(0, 0); checkReg().then(() => { if (view === 'manage') render(true); }); }
       else { if (!pk) pk = freshPk(); pkShow = 2; view = 'parking'; render(); scrollTo(0, 0); loadParks().then(() => { if (view === 'parking') render(true); }); }
       break;
     case 'pk-place': pk.place = b.dataset.k; render(true); break;

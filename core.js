@@ -31,7 +31,8 @@ const setText = (s, v) => $$(s).forEach(e => { if (e.textContent !== String(v)) 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isSamsung = /SamsungBrowser/.test(navigator.userAgent);
-/* 안드로이드 정식 앱(Firebase 알림): 앱이 시작 주소에 ?fcm=토큰&np=알림허용(1/0)&fs=전체화면허용(1/0) 을 붙여 줌 */
+/* 안드로이드 정식 앱(Firebase 알림): 앱이 시작 주소에 붙여 주는 값
+   ?fcm=토큰&np=알림허용&fs=전체화면허용&bo=배터리 제한 없음(1/0, 2.1.0부터)&av=앱 버전&v=notif(설정에서 돌아옴) */
 (() => {
   const q = new URLSearchParams(location.search);
   if (!q.get('fcm')) return;
@@ -40,10 +41,17 @@ const isSamsung = /SamsungBrowser/.test(navigator.userAgent);
     localStorage.setItem('jg-fcm', q.get('fcm'));
     localStorage.setItem('jg-np', q.get('np') || '1');
     localStorage.setItem('jg-fs', q.get('fs') || '1');
+    localStorage.setItem('jg-bo', q.get('bo') || '');
+    localStorage.setItem('jg-av', q.get('av') || '');
+    if (q.get('v') === 'notif') sessionStorage.setItem('jg-open', 'notif');
   } catch (e) { }
-  ['fcm', 'np', 'fs', 'app'].forEach(k => q.delete(k));
+  ['fcm', 'np', 'fs', 'bo', 'av', 'v', 'app'].forEach(k => q.delete(k));
   history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
 })();
+/* 앱 버전 비교 (예: appAtLeast('2.1.0')) · 앱의 휴대폰 설정 바로가기 주소 */
+const appVer = () => { try { return localStorage.getItem('jg-av') || ''; } catch (e) { return ''; } };
+const appAtLeast = v => { const a = appVer().split('.').map(Number), b = v.split('.').map(Number); if (!appVer()) return false; for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; };
+const appSettingsUrl = to => `intent://open?to=${to}#Intent;scheme=jeogiyo;package=io.github.chetin_han.jeogiyo;end`;
 const nativeToken = () => { try { return localStorage.getItem('jg-fcm') || ''; } catch (e) { return ''; } };
 const isNativeApp = () => { try { return sessionStorage.getItem('jg-native') === '1' && !!nativeToken(); } catch (e) { return false; } };
 /* 앱 알림 등록: 서버에 FCM 토큰 저장 + 이 폰의 웹 알림 구독은 정리(중복 알림 방지) */
