@@ -7,10 +7,10 @@ self.addEventListener('push', e => {
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { title: '저기요', body: e.data ? e.data.text() : '' }; }
   const ring = d.kind === 'ring', urgent = !!d.urgent;
   const ACTIONS = {
-    move: [{ action: 'soon', title: '곧 갈게요 (5분)' }, { action: 'now', title: '지금 가요' }],
-    acc: [{ action: 'acc_go', title: '지금 갈게요' }, { action: 'acc_call', title: '전화드릴게요' }],
+    move: [{ action: 'soon', title: '5분 내로 갈게요' }, { action: 'now', title: '2분 내로 갈게요' }],
+    acc: [{ action: 'acc_go', title: '5분 내로 갈게요' }, { action: 'acc_call', title: '전화드릴게요' }],
     bb: [{ action: 'bb_check', title: '확인해 볼게요' }],
-    etc: [{ action: 'etc_go', title: '지금 가 볼게요' }, { action: 'etc_thx', title: '확인했어요' }]
+    etc: [{ action: 'etc_go', title: '5분 내로 가 볼게요' }, { action: 'etc_thx', title: '확인했어요' }]
   };
   const actions = ring ? (ACTIONS[d.rkind] || []) : [];
   e.waitUntil(self.registration.showNotification(d.title || '저기요', {

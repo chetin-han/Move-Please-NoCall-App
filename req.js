@@ -99,20 +99,30 @@ const APPBAR = `<div class="appbar">${BRAND}<button class="linkbtn" data-act="re
 /* 확인 뒤에는 오른쪽 위에 남은 시간, 5분 이하일 때만 '연장' */
 const BAR = () => verified ? `<div class="appbar">${BRAND}<span class="sess" id="r-sess"><b id="r-left">--:--</b><button data-act="extend" id="r-ext" hidden>연장</button></span></div>` : APPBAR;
 const label = () => `${info.plate_masked} ${carDesc(info)}`.trim();
-/* 전화걸기 제한: 차주가 call_delay초 안에 답하지 않았을 때만 전화 연결 (서버도 같은 규칙) */
+/* 전화걸기 제한 (서버 call_number와 같은 규칙, 폰 시계 차이를 감안해 2초 여유)
+   · 답장 전: 차주가 call_delay초 안에 답하지 않으면 열림
+   · 답장 후: 약속한 최대 시간이 지나거나, 내가 보낸 메시지(또는 '안 돼요' 알림)에 1분 동안 답이 없으면 열림 */
 function callGate() {
   if (!info || info.call_type === 'none' || !cur) return { st: 'none' };
-  const d = (info.call_delay ?? 30) * 1000, made = new Date(cur.created_at).getTime();
-  if (cur.replied_at) return new Date(cur.replied_at).getTime() - made < d ? { st: 'answered' } : { st: 'open' };
-  const left = made + d + 2000 - Date.now();   // 폰 시계 차이를 감안해 2초 여유
-  return left > 0 ? { st: 'wait', left } : { st: 'open' };
+  const now = Date.now(), M = 2000, d = (info.call_delay ?? 30) * 1000, made = +new Date(cur.created_at);
+  if (!cur.replied_at) { const left = made + d + M - now; return left > 0 ? { st: 'wait', left } : { st: 'open' }; }
+  const rep = +new Date(cur.replied_at);
+  if (rep - made >= d) return { st: 'open' };
+  const waits = [], rp = REP(cur.reply);
+  if (rp?.max) { const left = rep + rp.max * 60000 + M - now; if (left <= 0) return { st: 'open' }; waits.push(left); }
+  if (cur.status === 'ringing' && cur.feedback_at) { const left = +new Date(cur.feedback_at) + 60000 + M - now; if (left <= 0) return { st: 'open' }; waits.push(left); }
+  const lastR = [...msgs].reverse().find(m => m.sender === 'r' && !m.text.startsWith('감사 인사') && +new Date(m.created_at) > rep);
+  if (lastR && !msgs.some(m => m.sender === 'o' && +new Date(m.created_at) > +new Date(lastR.created_at))) {
+    const left = +new Date(lastR.created_at) + 60000 + M - now; if (left <= 0) return { st: 'open' }; waits.push(left);
+  }
+  return waits.length ? { st: 'wait', left: Math.min(...waits) } : { st: 'answered' };
 }
-const dialLabel = g => g.st === 'wait' ? `전화 · ${Math.ceil(g.left / 1000)}초 뒤` : '전화';
+const dialLabel = g => g.st === 'wait' ? `전화 · ${g.left > 60000 ? Math.ceil(g.left / 60000) + '분' : Math.ceil(g.left / 1000) + '초'} 뒤` : '전화';
 function ownerStatus() {
   const parts = [statusText(info), leaveText(info)].filter(Boolean);
   return sayHTML(parts, parts.length ? `차주가 남긴 말, ${ampm(info.status_at || info.leave_set_at)}` : '', 'box');
 }
-const CONTACT = extra => `<div class="links"><button data-act="chat">메시지<span class="unread" id="r-unread" hidden></span></button>${['none', 'answered'].includes(callGate().st) ? '' : `<button data-act="dial" id="r-dial">${dialLabel(callGate())}</button>`}${extra || ''}</div>
+const CONTACT = extra => `<div class="links"><button data-act="chat">메시지<span class="unread" id="r-unread" hidden></span></button>${info.call_type === 'none' ? '' : `<button data-act="dial" id="r-dial"${['none', 'answered'].includes(callGate().st) ? ' hidden' : ''}>${dialLabel(callGate())}</button>`}${extra || ''}</div>
   <div class="lastmsg" id="r-last"></div>`;
 const photosHTML = (o, max) => o.previews.map((src, i) => `<div class="ph"><img src="${src}" alt="첨부 사진 ${i + 1}"><button class="x" data-act="rm-photo" data-i="${i}" aria-label="사진 빼기">✕</button></div>`).join('')
   + (o.blobs.length < max ? `<label class="ph add">사진<br>추가<input type="file" class="pfile" accept="image/*"${max > 1 ? ' multiple' : ''} hidden></label>` : '');
@@ -252,7 +262,7 @@ const V = {
       <button class="btn ghost" data-act="cancel">호출 취소하기</button>`;
     return `${BAR()}
       ${sayHTML([rp.t], took, 'big')}
-      ${rp.min ? `<div class="clock" id="r-cd">--:--</div><p class="lead">도착 예상까지</p>` : ''}
+      ${rp.min ? `<div class="clock" id="r-cd">--:--</div><p class="lead">도착 예상까지${rp.max ? ` · 최대 ${rp.max}분` : ''}</p>` : ''}
       ${cur.reply === 'acc_call' ? '<p class="lead">차주가 곧 전화할 거예요.</p>' : ''}
       ${cur.reply === 'etc_report' ? `<p class="lead">차주가 신고를 부탁했어요.</p>${telBtns(ETC[cur.sub]?.tel || 'both')}` : ''}
       ${cur.reply === 'cant' ? '<p class="lead">지금은 바로 오기 어렵다고 해요. 메시지나 전화로 이야기해 보세요.</p>' : ''}
@@ -326,7 +336,7 @@ function tick() {
     if (w && !warned) { warned = true; vib([200, 100, 200]); toast('5분 뒤 화면이 닫혀요. 더 필요하면 위의 연장을 눌러 주세요', 4500); }
   }
   if (!cur || view !== 'main') return;
-  const dl = $('#r-dial'); if (dl) { const g = callGate(); if (g.st === 'answered' || g.st === 'none') dl.remove(); else setText('#r-dial', dialLabel(g)); }
+  const dl = $('#r-dial'); if (dl) { const g = callGate(), hide = g.st === 'answered' || g.st === 'none'; if (dl.hidden !== hide) dl.hidden = hide; if (!hide) setText('#r-dial', dialLabel(g)); }
   if (cur.status === 'ringing') {
     const el = Date.now() - new Date(cur.feedback_at || cur.created_at).getTime();
     setText('#r-el', clock(el));
@@ -476,7 +486,7 @@ document.addEventListener('click', async e => {
     case 'free-input': freeInput = true; renderOv(true); updateMsgs(); setTimeout(() => $('#chat-in')?.focus(), 60); break;
     case 'dial': {
       const g = callGate();
-      if (g.st === 'wait') { toast(`개인정보 보호를 위해 차주가 ${info.call_delay ?? 30}초 안에 답하지 않으면 전화 걸기가 열려요. ${Math.ceil(g.left / 1000)}초 남았어요`, 4000); return; }
+      if (g.st === 'wait') { toast(cur.replied_at ? `차주가 답했어요. 약속 시간이 지나거나, 보낸 메시지에 1분 동안 답이 없으면 전화할 수 있어요` : `개인정보 보호를 위해 차주가 ${info.call_delay ?? 30}초 안에 답하지 않으면 전화 걸기가 열려요`, 4500); return; }
       if (g.st !== 'open') return;
       if (!callNum) { const { data } = await sb.rpc('call_number', { rid: cur.id }); callNum = data || null; }
       if (!callNum) { toast('잠시 뒤 다시 눌러 주세요', 3000); return; }

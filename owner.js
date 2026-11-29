@@ -244,7 +244,7 @@ function detailCard(r, urls) {
     ${r.msg ? `<div class="quote">“${esc(r.msg)}”</div>` : ''}
     ${urls.length ? `<div class="thumbs">${urls.map((u, i) => `<img src="${u}" data-act="photo" data-i="${i}" alt="현장 사진">`).join('')}</div>` : ''}`;
 }
-const replyBtns = r => `<div class="replies">${replySet(r).map(x => `<button class="rp${x.alt ? ' alt' : ''}" data-act="reply" data-k="${x.k}">${x.t}${x.min && !x.t.includes('분') ? `<em>${x.min}분</em>` : ''}</button>`).join('')}</div>`;
+const replyBtns = r => `<div class="replies">${replySet(r).map(x => `<button class="rp${x.alt ? ' alt' : ''}" data-act="reply" data-k="${x.k}">${x.t}${x.max ? `<em>최대 ${x.max}분</em>` : ''}</button>`).join('')}</div>`;
 const statusLines = () => [statusText(car), leaveText(car)].filter(Boolean);
 const NAV = on => `<nav class="nav">${[['home', '홈'], ['parking', '주차기록'], ['records', '요청기록'], ['manage', '관리']].map(([k, t]) => `<button class="${on === k ? 'on' : ''}" data-act="tab" data-k="${k}">${t}</button>`).join('')}</nav>`;
 const parkWhere = p => [p.place, [p.floor, p.spot].filter(Boolean).join(' ')].filter(Boolean).join(', ');
@@ -406,7 +406,7 @@ const W = {
       <h2 class="big">답장을 보냈어요</h2>
       ${sayHTML([rp.t])}
       ${active.reply === 'neutral' ? '<p class="lead">요청자가 밀어 본 뒤 결과를 알려 줄 거예요.</p>' : ''}
-      ${rp.min ? `<div class="clock" id="o-cd">--:--</div><p class="lead">요청자에게 보이는 남은 시간</p>` : ''}
+      ${rp.min ? `<div class="clock" id="o-cd">--:--</div><p class="lead">요청자에게 보이는 남은 시간 · 최대 ${rp.max || rp.min}분이 지나면 요청자가 전화할 수 있어요</p>` : ''}
       ${active.kind === 'move' ? '' : detailCard(active, aUrls)}
       <div class="spacer"></div>
       ${chatBtn()}

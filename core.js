@@ -76,25 +76,25 @@ const BB_WHAT = ['제 차 사고', '사고 목격', '기타 사건'];
 /* 차주 답장 (종류별) */
 const REPLY_SETS = {
   move: [
-    { k: 'now', t: '지금 가요', sub: '2분 안에', min: 2, icon: '' },
-    { k: 'soon', t: '곧 갈게요', sub: '5분 안에', min: 5, icon: '' },
-    { k: 'ten', t: '10분 걸려요', sub: '조금만 기다려 주세요', min: 10, icon: '' },
+    { k: 'now', t: '2분 내로 갈게요', sub: '최대 5분', min: 2, max: 5, icon: '' },
+    { k: 'soon', t: '5분 내로 갈게요', sub: '최대 10분', min: 5, max: 10, icon: '' },
+    { k: 'ten', t: '10분 내로 갈게요', sub: '최대 15분', min: 10, max: 15, icon: '' },
     { k: 'neutral', t: '중립이에요, 살살 밀어 주세요', sub: '', min: 0, icon: '' },
     { k: 'cant', t: '지금은 못 가요', sub: '', min: 0, icon: '', alt: true }],
   acc: [
-    { k: 'acc_go', t: '확인했어요, 지금 갈게요', min: 5, icon: '' },
+    { k: 'acc_go', t: '확인했어요, 5분 내로 갈게요', sub: '최대 10분', min: 5, max: 10, icon: '' },
     { k: 'acc_call', t: '확인했어요, 전화드릴게요', min: 0, icon: '' },
-    { k: 'acc_wait', t: '10분 안에 갈게요, 기다려 주세요', min: 10, icon: '' }],
+    { k: 'acc_wait', t: '10분 내로 갈게요, 기다려 주세요', sub: '최대 15분', min: 10, max: 15, icon: '' }],
   bb: [
     { k: 'bb_check', t: '확인해 볼게요', min: 0, icon: '' },
     { k: 'bb_send', t: '영상이 있어요, 연락드릴게요', min: 0, icon: '' },
     { k: 'bb_none', t: '그 시간 영상이 없어요', min: 0, icon: '', alt: true }],
   etcUrgent: [
-    { k: 'etc_go', t: '지금 가 볼게요', min: 5, icon: '' },
+    { k: 'etc_go', t: '5분 내로 가 볼게요', sub: '최대 10분', min: 5, max: 10, icon: '' },
     { k: 'etc_report', t: '신고 부탁드려요 (112·119)', min: 0, icon: '' },
     { k: 'etc_thx', t: '알려 주셔서 감사해요', min: 0, icon: '', alt: true }],
   etc: [
-    { k: 'etc_go', t: '지금 가 볼게요', min: 5, icon: '' },
+    { k: 'etc_go', t: '5분 내로 가 볼게요', sub: '최대 10분', min: 5, max: 10, icon: '' },
     { k: 'etc_thx', t: '확인했어요, 감사해요', min: 0, icon: '' },
     { k: 'etc_known', t: '이미 알고 있어요', min: 0, icon: '', alt: true }]
 };
