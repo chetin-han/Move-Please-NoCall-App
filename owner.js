@@ -338,6 +338,7 @@ const W = {
       <p class="muted" style="margin-top:6px">지금 설정: ${d === 0 ? '처음부터 전화 걸기 가능' : `${d}초 안에 답이 없으면 전화 걸기 가능`}</p>` : ''}
       <div class="h">알림 설정</div>
       ${SR('폰 알림', pTxt, pState === 'on' ? '' : 'enable-push', '켜기')}
+      ${isSamsung && pState !== 'on' ? `<div class="warnbox"><b>삼성 인터넷으로 실행되고 있어 알림이 오지 않아요.</b><br>휴대폰 <b>설정 → 애플리케이션 → 기본 앱 선택 → 브라우저 앱</b>을 <b>Chrome</b>으로 바꾼 뒤, 저기요 앱을 완전히 닫았다가 다시 열고 [켜기]를 눌러 주세요.</div>` : ''}
       <p class="muted" id="o-pdiag" style="font-size:11.5px;line-height:1.5;margin-top:2px"></p>
       ${testUntil > Date.now() ? `<div class="okline" id="o-test">지금 홈 화면으로 나가 보세요 · <b id="o-test-n">${Math.ceil((testUntil - Date.now()) / 1000)}</b>초 뒤 시험 알림이 울려요</div>`
         : `<button class="btn soft sm" data-act="test-delay">10초 뒤 시험 알림 받기</button>

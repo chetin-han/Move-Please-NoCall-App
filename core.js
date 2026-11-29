@@ -30,6 +30,7 @@ const callTypeOf = v => /^050/.test(String(v).replace(/\D/g, '')) ? 'safe' : 're
 const setText = (s, v) => $$(s).forEach(e => { if (e.textContent !== String(v)) e.textContent = v; });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isSamsung = /SamsungBrowser/.test(navigator.userAgent);
 const isMobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || isIOS;
 const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const canVib = () => !!navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive);
@@ -195,14 +196,14 @@ async function pushDiag() {
   try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) { out.sw = '있음'; const s = await reg.pushManager.getSubscription(); out.sub = s ? '있음' : '없음'; } } catch (e) { out.sub = '확인 실패'; }
   return out;
 }
-/* 알림 상태: 구독이 있으면 '켜짐' (설치형 앱에서는 권한 값이 늦게 바뀌는 경우가 있어 구독 여부를 먼저 봄) */
+/* 알림 상태: 권한 허용 + 구독이 있어야 '켜짐' */
 async function pushState() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
   if (Notification.permission === 'denied') return 'denied';
   try {
     const reg = await navigator.serviceWorker.getRegistration();
     const sub = reg && await reg.pushManager.getSubscription();
-    if (sub) return 'on';
+    if (sub && Notification.permission === 'granted') return 'on';   // 권한이 없으면 구독이 있어도 브라우저가 곧 무효로 만듦
   } catch (e) { }
   return Notification.permission === 'granted' ? 'nosub' : 'default';
 }
