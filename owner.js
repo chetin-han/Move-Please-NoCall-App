@@ -247,7 +247,7 @@ function detailCard(r, urls) {
 const canCall = () => myMem().call_type !== 'none';
 const replyBtns = r => `<div class="replies">${replySet(r).filter(x => !x.call || canCall()).map(x => `<button class="rp${x.alt ? ' alt' : ''}" data-act="reply" data-k="${x.k}">${x.t}${x.max ? `<em>최대 ${x.max}분</em>` : ''}</button>`).join('')}</div>`;
 const statusLines = () => [statusText(car), leaveText(car)].filter(Boolean);
-const NAV = on => `<nav class="nav">${[['home', '홈'], ['parking', '주차기록'], ['records', '요청기록'], ['manage', '관리']].map(([k, t]) => `<button class="${on === k ? 'on' : ''}" data-act="tab" data-k="${k}">${t}</button>`).join('')}</nav>`;
+const NAV = on => `<div class="spacer"></div><nav class="nav">${[['home', '홈'], ['parking', '주차기록'], ['records', '요청기록'], ['manage', '관리']].map(([k, t]) => `<button class="${on === k ? 'on' : ''}" data-act="tab" data-k="${k}">${t}</button>`).join('')}</nav>`;
 const parkWhere = p => [p.place, [p.floor, p.spot].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 const dayText = d => { const x = new Date(d), t = new Date(), y = new Date(Date.now() - 864e5); return x.toDateString() === t.toDateString() ? '오늘' : x.toDateString() === y.toDateString() ? '어제' : dateStr(x); };
 const whenText = d => `${dayText(d)} ${ampm(d)}`;
@@ -328,7 +328,7 @@ const W = {
       <h2 class="big" style="margin-top:8px">관리</h2>
       <div class="h">차량 관리</div>
       <div class="mcar">${plateHTML(car.plate, 'mid')}<div class="tx"><b>${esc(car.nickname || '애칭 없음')}</b><span>${esc(carDesc(car) || '모델 정보 없음')}</span></div></div>
-      ${owner ? SR('차량 정보', '번호·애칭·모델·색상 · 차를 바꿔도 QR은 그대로', 'car-edit', '바꾸기') : ''}
+      ${owner ? SR('차량 정보', '', 'car-edit', '바꾸기') : ''}
       ${SR('내 차량', `${cars.length}대 · 1인 최대 3대`, 'cars', '보기·추가')}
       ${full ? SR('함께 쓰는 사람', `${live}명 · 요청은 받는 사람 1명에게만 가요`, 'members', '관리') : ''}
       ${SR('내 QR 스티커', '인쇄용 PDF · 이미지 저장', 'sticker', '열기')}
@@ -338,6 +338,7 @@ const W = {
       <p class="muted" style="margin-top:6px">지금 설정: ${d === 0 ? '처음부터 전화 걸기 가능' : `${d}초 안에 답이 없으면 전화 걸기 가능`}</p>` : ''}
       <div class="h">알림 설정</div>
       ${SR('폰 알림', pTxt, pState === 'on' ? '' : 'enable-push', '켜기')}
+      <p class="muted" id="o-pdiag" style="font-size:11.5px;line-height:1.5;margin-top:2px"></p>
       ${testUntil > Date.now() ? `<div class="okline" id="o-test">지금 홈 화면으로 나가 보세요 · <b id="o-test-n">${Math.ceil((testUntil - Date.now()) / 1000)}</b>초 뒤 시험 알림이 울려요</div>`
         : `<button class="btn soft sm" data-act="test-delay">10초 뒤 시험 알림 받기</button>
       <p class="muted" style="margin-top:6px;line-height:1.5">누른 뒤 홈 화면으로 나가 보세요. 10초 뒤 알림이 울리면 준비 완료예요.</p>`}
@@ -346,7 +347,7 @@ const W = {
       ${SR('로그인 계정', `구글 · ${esc(me.email || '')}`, '', '')}
       <div class="h">기타</div>
       <div class="mlinks">
-        <a href="install.html">설치·알림 안내</a><a href="home.html">저기요 소개</a><a href="terms.html">이용약관</a><a href="privacy.html">개인정보처리방침</a>
+        <button data-act="doc" data-k="install.html">설치·알림 안내</button><button data-act="doc" data-k="home.html">저기요 소개</button><button data-act="doc" data-k="terms.html">이용약관</button><button data-act="doc" data-k="privacy.html">개인정보처리방침</button>
         ${owner ? '<button data-act="car-del">이 차량 삭제</button>' : '<button data-act="car-leave">이 차량에서 나가기</button>'}
         <button data-act="logout">로그아웃</button><button data-act="del-account" class="warn">계정 탈퇴</button>
       </div>
@@ -458,6 +459,7 @@ function render(keepScroll) {
   else if (active.status === 'resolving') h = W.resolving();
   else h = W.replied();
   APP.className = cls; APP.innerHTML = h;
+  if ($('#o-pdiag')) pushDiag().then(d => setText('#o-pdiag', `진단: 권한 ${d.perm} · 구독 ${d.sub} · ${d.br} ${d.app}로 실행 · 마지막 시도 ${d.last}`));
   if (keepScroll) scrollTo(0, y);
   updateMsgs(); renderOv(); tick();
 }
@@ -749,6 +751,9 @@ function carEditOv() {
     </div>
     <div class="ov-foot"><button class="btn primary" id="ce-save" data-act="ce-save"${vfOK() ? '' : ' disabled'}>저장</button></div></div>`;
 }
+const DOC_T = { 'install.html': '설치·알림 안내', 'home.html': '저기요 소개', 'terms.html': '이용약관', 'privacy.html': '개인정보처리방침' };
+let docUrl = '';
+const docOv = () => `<div class="ov"><div class="ov-h"><button class="back" data-act="close-ov" aria-label="닫기">‹</button><b>${DOC_T[docUrl] || ''}</b></div><iframe class="docframe" src="${docUrl}?embed=1" title="${DOC_T[docUrl] || ''}"></iframe></div>`;
 function curOvKey() {
   if (ov === 'signup') return 'signup|' + suKey();
   if (ov === 'set') return 'set|' + st.none;
@@ -761,6 +766,7 @@ function curOvKey() {
   if (ov === 'join') return 'join|' + join?.none + '|' + join?.saving + '|' + pState;
   if (ov === 'fwd') return 'fwd|' + (active?.id || '');
   if (ov === 'caredit') return 'caredit|' + vfKey();
+  if (ov === 'doc') return 'doc|' + docUrl;
   return ov || '';
 }
 function renderOv(force) {
@@ -771,7 +777,7 @@ function renderOv(force) {
   OV.innerHTML = ov === 'signup' ? signupOv() : ov === 'sticker' ? stickerOv() : ov === 'set' ? setOv() : ov === 'status' ? statusOv() : ov === 'park' && pkOpen ? parkOv()
     : ov === 'chat' ? chatOvHTML(`${whoWith()} 메시지`, `${KIND_LABEL[active.kind]}, 메시지에는 번호가 보이지 않아요`, QUICK_OF(active, 'o').filter(t => t !== '전화 주세요' || canCall()), freeInput)
     : ov === 'photo' ? photoOvHTML(photoList, photoI) : ov === 'cars' ? carsOv() : ov === 'members' ? membersOv()
-    : ov === 'join' ? joinOv() : ov === 'fwd' ? fwdOv() : ov === 'caredit' ? carEditOv() : '';
+    : ov === 'join' ? joinOv() : ov === 'fwd' ? fwdOv() : ov === 'caredit' ? carEditOv() : ov === 'doc' ? docOv() : '';
   if (keepY) { const ob = $('.ov-body'); if (ob) ob.scrollTop = keepY; }
   if (ov === 'chat') { unread = 0; updateMsgs(); }
 }
@@ -967,6 +973,7 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const k = b.dataset.k;
   switch (b.dataset.act) {
+    case 'doc': if (DOC_T[k]) { docUrl = k; ov = 'doc'; renderOv(); } break;
     case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; render(); } break;
     /* 로그인 */
     case 'google': try { await googleLogin(joinCode ? '?join=' + joinCode : ''); } catch (err) { toast(errText(err), 5000); } break;

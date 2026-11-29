@@ -189,6 +189,12 @@ function notify(kind, request_id, extra) {
     .catch(e => ({ error: String(e) }));
 }
 const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...b].map(c => c.charCodeAt(0))); };
+/* 알림 진단 (관리 탭에 작게 표시) */
+async function pushDiag() {
+  const out = { perm: 'Notification' in window ? Notification.permission : '없음', sw: '없음', sub: '없음', app: isStandalone ? '앱' : '브라우저', br: /SamsungBrowser/.test(navigator.userAgent) ? '삼성 인터넷' : /EdgA|Edg\//.test(navigator.userAgent) ? '엣지' : /Chrome\//.test(navigator.userAgent) ? '크롬' : '기타 브라우저', last: localStorage.getItem('jg-push-diag') || '-' };
+  try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) { out.sw = '있음'; const s = await reg.pushManager.getSubscription(); out.sub = s ? '있음' : '없음'; } } catch (e) { out.sub = '확인 실패'; }
+  return out;
+}
 /* 알림 상태: 구독이 있으면 '켜짐' (설치형 앱에서는 권한 값이 늦게 바뀌는 경우가 있어 구독 여부를 먼저 봄) */
 async function pushState() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
@@ -215,15 +221,21 @@ async function syncPush(uid) {
 async function enablePush(uid) {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window))
     return { ok: false, why: isIOS && !isStandalone ? 'ios-not-installed' : 'unsupported' };
-  const perm = await Notification.requestPermission();
-  if (perm !== 'granted') return { ok: false, why: perm };
-  const reg = await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(CFG.vapid) });
+  const note = t => { try { localStorage.setItem('jg-push-diag', `${new Date().toLocaleString('ko-KR')} ${t}`); } catch (e) { } };
+  let perm = Notification.permission;
+  if (perm !== 'granted') perm = await Notification.requestPermission();   // 이미 허용이면 다시 묻지 않음
+  if (perm !== 'granted') { note('권한 ' + perm); return { ok: false, why: perm }; }
+  let sub;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(CFG.vapid) });
+  } catch (e) { note('구독 실패 ' + (e?.name || '') + ' ' + (e?.message || e)); return { ok: false, why: '구독 실패: ' + (e?.message || e) }; }
   const j = sub.toJSON();
   await sb.from('push_subs').delete().eq('endpoint', j.endpoint);
   const { error } = await sb.from('push_subs').insert({ endpoint: j.endpoint, sub: j, user_id: uid });
-  if (error) return { ok: false, why: error.message };
+  if (error) { note('저장 실패 ' + error.message); return { ok: false, why: error.message }; }
+  note('정상 등록');
   return { ok: true };
 }
 

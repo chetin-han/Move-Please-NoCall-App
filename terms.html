@@ -57,5 +57,6 @@
   <a class="btn ghost" href="home.html">저기요 소개로 돌아가기</a>
   <p class="fine"><a class="linkbtn" href="privacy.html">개인정보처리방침 보기</a></p>
 </div>
+<script>if (/[?&]embed=1/.test(location.search)) { document.querySelectorAll('.btn, .fine').forEach(e => e.remove()); document.querySelectorAll('a[href]').forEach(a => { if (!/^mailto:|^https?:/.test(a.getAttribute('href'))) a.href += (a.href.includes('?') ? '&' : '?') + 'embed=1'; }); }</script>
 </body>
 </html>

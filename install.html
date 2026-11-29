@@ -70,5 +70,6 @@ const pick = os => {
 document.querySelectorAll('.seg button').forEach(b => b.onclick = () => pick(b.dataset.os));
 pick(isIOS ? 'ios' : 'and');
 </script>
+<script>if (/[?&]embed=1/.test(location.search)) { document.querySelectorAll('.btn, .fine').forEach(e => e.remove()); document.querySelectorAll('a[href]').forEach(a => { if (!/^mailto:|^https?:/.test(a.getAttribute('href'))) a.href += (a.href.includes('?') ? '&' : '?') + 'embed=1'; }); }</script>
 </body>
 </html>
