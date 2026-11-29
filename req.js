@@ -98,12 +98,21 @@ function updateRingInfo() {
 const APPBAR = `<div class="appbar">${BRAND}<button class="linkbtn" data-act="records">내 기록</button></div>`;
 /* 확인 뒤에는 오른쪽 위에 남은 시간, 5분 이하일 때만 '연장' */
 const BAR = () => verified ? `<div class="appbar">${BRAND}<span class="sess" id="r-sess"><b id="r-left">--:--</b><button data-act="extend" id="r-ext" hidden>연장</button></span></div>` : APPBAR;
-const label = () => `${info.plate_masked} ${info.color || ''} ${info.kind || ''}`.trim();
+const label = () => `${info.plate_masked} ${carDesc(info)}`.trim();
+/* 전화걸기 제한: 차주가 call_delay초 안에 답하지 않았을 때만 전화 연결 (서버도 같은 규칙) */
+function callGate() {
+  if (!info || info.call_type === 'none' || !cur) return { st: 'none' };
+  const d = (info.call_delay ?? 30) * 1000, made = new Date(cur.created_at).getTime();
+  if (cur.replied_at) return new Date(cur.replied_at).getTime() - made < d ? { st: 'answered' } : { st: 'open' };
+  const left = made + d + 2000 - Date.now();   // 폰 시계 차이를 감안해 2초 여유
+  return left > 0 ? { st: 'wait', left } : { st: 'open' };
+}
+const dialLabel = g => g.st === 'wait' ? `전화 · ${Math.ceil(g.left / 1000)}초 뒤` : '전화';
 function ownerStatus() {
   const parts = [statusText(info), leaveText(info)].filter(Boolean);
   return sayHTML(parts, parts.length ? `차주가 남긴 말, ${ampm(info.status_at || info.leave_set_at)}` : '', 'box');
 }
-const CONTACT = extra => `<div class="links"><button data-act="chat">메시지<span class="unread" id="r-unread" hidden></span></button>${info.call_type === 'none' ? '' : '<button data-act="dial">전화</button>'}${extra || ''}</div>
+const CONTACT = extra => `<div class="links"><button data-act="chat">메시지<span class="unread" id="r-unread" hidden></span></button>${['none', 'answered'].includes(callGate().st) ? '' : `<button data-act="dial" id="r-dial">${dialLabel(callGate())}</button>`}${extra || ''}</div>
   <div class="lastmsg" id="r-last"></div>`;
 const photosHTML = (o, max) => o.previews.map((src, i) => `<div class="ph"><img src="${src}" alt="첨부 사진 ${i + 1}"><button class="x" data-act="rm-photo" data-i="${i}" aria-label="사진 빼기">✕</button></div>`).join('')
   + (o.blobs.length < max ? `<label class="ph add">사진<br>추가<input type="file" class="pfile" accept="image/*"${max > 1 ? ' multiple' : ''} hidden></label>` : '');
@@ -132,7 +141,7 @@ const V = {
   /* 번호판 자체가 입력칸: 가려진 자리에 숫자를 채움 */
   verify: () => `${APPBAR}
     <div class="hero"><img src="intro/scene_a.jpg?v=2" alt=""></div>
-    <p class="carnote">${esc([info.color, info.kind].filter(Boolean).join(' ') || '이 차')} 차주에게 조심스럽게 알려 드릴게요</p>
+    <p class="carnote">${esc(carDesc(info) || '이 차')} 차주에게 조심스럽게 알려 드릴게요</p>
     <h2 class="big" style="margin-top:6px">가려진 숫자 ${(info.hide_idx || []).length}개를<br>채워 주세요</h2>
     <span class="plate big">${[...info.plate_hint].map((ch, i) => ch === '●'
       ? `<input class="dg" data-pos="${i + 1}" inputmode="numeric" maxlength="2" autocomplete="off" aria-label="가려진 숫자">`
@@ -153,7 +162,7 @@ const V = {
 
   form: () => {
     const head = `${BAR()}
-      <div class="carline">${plateHTML(info.plate_masked)}<span>${esc([info.color, info.kind].filter(Boolean).join(' '))}</span></div>
+      <div class="carline">${plateHTML(info.plate_masked)}<span>${esc(carDesc(info))}</span></div>
       ${ownerStatus()}
       <div class="tabs">
         <button class="${mode === 'move' ? 'on' : ''}" data-act="mode" data-k="move">이동 요청</button>
@@ -317,6 +326,7 @@ function tick() {
     if (w && !warned) { warned = true; vib([200, 100, 200]); toast('5분 뒤 화면이 닫혀요. 더 필요하면 위의 연장을 눌러 주세요', 4500); }
   }
   if (!cur || view !== 'main') return;
+  const dl = $('#r-dial'); if (dl) { const g = callGate(); if (g.st === 'answered' || g.st === 'none') dl.remove(); else setText('#r-dial', dialLabel(g)); }
   if (cur.status === 'ringing') {
     const el = Date.now() - new Date(cur.feedback_at || cur.created_at).getTime();
     setText('#r-el', clock(el));
@@ -464,10 +474,14 @@ document.addEventListener('click', async e => {
       await loadInfo(); render(); scrollTo(0, 0); break;
     case 'chat': ov = 'chat'; renderOv(); break;
     case 'free-input': freeInput = true; renderOv(true); updateMsgs(); setTimeout(() => $('#chat-in')?.focus(), 60); break;
-    case 'dial':
-      if (info.call_type === 'none') return;
-      if (callNum === undefined) { const { data } = await sb.rpc('call_number', { rid: cur.id }); callNum = data || null; }
+    case 'dial': {
+      const g = callGate();
+      if (g.st === 'wait') { toast(`개인정보 보호를 위해 차주가 ${info.call_delay ?? 30}초 안에 답하지 않으면 전화 걸기가 열려요. ${Math.ceil(g.left / 1000)}초 남았어요`, 4000); return; }
+      if (g.st !== 'open') return;
+      if (!callNum) { const { data } = await sb.rpc('call_number', { rid: cur.id }); callNum = data || null; }
+      if (!callNum) { toast('잠시 뒤 다시 눌러 주세요', 3000); return; }
       ov = 'dial'; renderOv(true); break;
+    }
     case 'log-call': if (cur) sb.from('messages').insert({ request_id: cur.id, sender: 'sys', text: '요청자가 전화를 걸었어요' }).then(() => { }); break;
     case 'close-ov': case 'close-photo': ov = null; renderOv(); break;
     case 'quick': await sendMsg(b.dataset.t); break;

@@ -10,6 +10,8 @@ const purls = {};   // 폰에 저장한 주차 사진 → 화면 주소
 let ov = null, ovKey = '', photoI = 0, photoList = [], freeInput = false;
 let su = null, sd = null, st = null, ce = null, inv = null, invEnds = '', join = null;
 let lastBuzz = 0, pState = 'unsupported', deferredInstall = null, chan = null, booted = false;
+let pkShow = 2, recPage = 0, recTotal = 0, recStats = [], testUntil = 0, vf = null, vfLast = [];
+const HINT_OFF = 'jg-noti-hint-off';
 let joinCode = params.get('join'), authErr = params.get('error_description');
 
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; if (!car) render(); });
@@ -51,6 +53,8 @@ async function boot() {
   me = u;
   if (!me) { render(); if (authErr) toast(errText(authErr), 5000); return; }
   pState = await pushState();
+  if (pState === 'on') { try { await syncPush(me.id); } catch (e) { } }
+  else if (pState === 'nosub' && Notification.permission === 'granted') { try { await enablePush(me.id); } catch (e) { } pState = await pushState(); }
   await loadCars();
   if (joinCode) await openJoin(joinCode);
   if (car) { await loadActive(); subscribe(); await handleParams(); loadParks().then(() => { if (!active && view === 'home') render(); }); }
@@ -93,7 +97,7 @@ async function loadMembers() {
 async function switchCar(id) {
   const c = cars.find(x => x.id === id); if (!c) return;
   car = c; localStorage.setItem(CUR_KEY, id);
-  parks = []; pk = null; rec = null; recs = []; inv = null; view = 'home';
+  parks = []; pk = null; rec = null; recs = []; recPage = 0; pkShow = 2; inv = null; view = 'home';
   await loadMembers();
 }
 /* 내가 받는 진행 중 요청 (다른 차량이면 그 차량으로 자동 전환) */
@@ -208,14 +212,14 @@ const inviteUrl = code => backUrl('?join=' + code);
 
 /* ---------- 화면 ---------- */
 const OBAR = right => `<div class="appbar">${BRAND}${right || ''}</div>`;
-const carChip = () => `<button class="carchip" data-act="cars">${esc(car.plate)}<i>${cars.length > 1 ? cars.length + '대 ▾' : '▾'}</i></button>`;
+const carChip = () => `<button class="carchip" data-act="cars">${esc(carName(car))}<i>${cars.length > 1 ? cars.length + '대 ▾' : '▾'}</i></button>`;
 const who = () => active.kind === 'move' ? '요청자' : active.kind === 'bb' ? '요청자' : active.kind === 'acc' ? '신고자' : '알린 분';
 const whoWith = () => who() + (who().endsWith('분') ? '과' : '와');
 const chatBtn = () => `<div class="links"><button data-act="chat">${whoWith()} 메시지<span class="unread" id="o-unread" hidden></span></button></div><div class="lastmsg" id="o-last"></div>`;
 const fwdBtn = () => fwdTargets().length ? `<button class="btn soft sm" data-act="fwd">다른 공동차주에게 넘기기</button>` : '';
 const carUrl = () => new URL('c.html?id=' + car.id, location.href).href;
 const fbBanner = () => active.feedback ? `<div class="fbanner">요청자: “${FEEDBACK[active.feedback]}”${active.feedback === 'notyet' ? '' : '<br>직접 와 주셔야 해요'}</div>` : '';
-const multiCarLine = () => cars.length > 1 ? `<div class="carline">${plateHTML(car.plate, 'mid')}<span>${esc(car.color || '')} ${esc(car.kind || '')}</span></div>` : '';
+const multiCarLine = () => cars.length > 1 ? `<div class="carline">${plateHTML(car.plate, 'mid')}<span>${esc(car.nickname ? car.nickname + ' · ' : '')}${esc(carDesc(car))}</span></div>` : '';
 function detailCard(r, urls) {
   const a = r.acc || {}, tel = String(a.phone || '').replace(/\D/g, '');
   if (r.kind === 'acc') return `<span class="reason">${WHO[r.sub || a.who] || ''}</span>
@@ -242,7 +246,7 @@ function detailCard(r, urls) {
 }
 const replyBtns = r => `<div class="replies">${replySet(r).map(x => `<button class="rp${x.alt ? ' alt' : ''}" data-act="reply" data-k="${x.k}">${x.t}${x.min && !x.t.includes('분') ? `<em>${x.min}분</em>` : ''}</button>`).join('')}</div>`;
 const statusLines = () => [statusText(car), leaveText(car)].filter(Boolean);
-const NAV = on => `<nav class="nav">${[['home', '홈'], ['parking', '주차기록'], ['records', '요청기록']].map(([k, t]) => `<button class="${on === k ? 'on' : ''}" data-act="tab" data-k="${k}">${t}</button>`).join('')}</nav>`;
+const NAV = on => `<nav class="nav">${[['home', '홈'], ['parking', '주차기록'], ['records', '요청기록'], ['manage', '관리']].map(([k, t]) => `<button class="${on === k ? 'on' : ''}" data-act="tab" data-k="${k}">${t}</button>`).join('')}</nav>`;
 const parkWhere = p => [p.place, [p.floor, p.spot].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 const dayText = d => { const x = new Date(d), t = new Date(), y = new Date(Date.now() - 864e5); return x.toDateString() === t.toDateString() ? '오늘' : x.toDateString() === y.toDateString() ? '어제' : dateStr(x); };
 const whenText = d => `${dayText(d)} ${ampm(d)}`;
@@ -294,37 +298,65 @@ const W = {
     const said = statusLines(), last = parks[0], mm = myMem(), o = others[0];
     const recvLine = (car.recv === me.id ? `나${mm.name ? ' (' + esc(mm.name) + ')' : ''}` : car.recv_role === 'temp' ? `임시 운전자 ${esc(car.recv_name || '')}` : esc(car.recv_name || '다른 사용자'))
       + (car.recv_role === 'temp' ? ` · ${endText((members.find(m => m.uid === car.recv) || {}).ends_at || car.my_ends)}까지` : '');
-    const liveCount = members.filter(liveMem).length;
+    const showHint = pState !== 'on' && !localStorage.getItem(HINT_OFF);
     return `${OBAR(carChip())}
       ${car.my_role === 'temp' ? `<div class="hint"><b>임시 운전자</b>로 ${endText(car.my_ends)}까지 이 차에 온 연락을 받아요. 연락 내역은 본 차주도 볼 수 있어요.</div>` : ''}
-      <div class="carline" style="margin-top:14px">${plateHTML(car.plate, 'mid')}<span>${esc(car.color || '')} ${esc(car.kind || '')}</span></div>
+      <div class="carline" style="margin-top:14px">${plateHTML(car.plate, 'mid')}<span>${car.nickname ? `<b>${esc(car.nickname)}</b> · ` : ''}${esc(carDesc(car))}</span></div>
       <h2 class="big">이동주차 요청 내역이 없어요</h2>
       ${o ? `<div class="hint">${esc(nameOfUid(o.handler))}님이 요청을 받고 있어요 · ${esc(headOf(o))} <button class="linkbtn" data-act="tab" data-k="records">기록 보기</button></div>` : ''}
-      ${pState === 'on' ? '' : `<div class="hint">폰 알림이 꺼져 있어요. 이 화면을 닫으면 요청을 못 받아요. <button class="linkbtn" data-act="enable-push">알림 켜기</button></div>`}
+      ${showHint ? `<div class="hint">폰 알림을 켜야 앱을 닫아도 요청을 받을 수 있어요. <button class="linkbtn" data-act="enable-push">알림 켜기</button> <button class="linkbtn" data-act="hint-off" style="float:right" aria-label="알림 안내 닫기">닫기</button></div>` : ''}
       <button class="pcard" data-act="tab" data-k="parking">${last
         ? `<span class="k">최근 주차 · ${whenText(last.created_at)}</span><span class="v">${esc(parkWhere(last) || '위치 메모 없음')}</span>${purls[last.photo_key] ? `<img src="${purls[last.photo_key]}" alt="">` : ''}`
         : `<span class="k">주차기록</span><span class="v">세운 곳을 남겨 두면 나중에 찾기 쉬워요</span>`}</button>
       <div class="setrow" style="margin-top:14px"><div><span class="k">지금 연락 받는 사람</span><span class="v">${recvLine}</span></div>
         ${isFull() && car.recv !== me.id && car.recv_role !== 'temp' ? '<button data-act="take-recv">내가 받기</button>' : ''}</div>
-      ${isFull() ? `<div class="setrow"><div><span class="k">함께 쓰는 사람</span><span class="v">${liveCount}명${liveCount > 1 ? ' · 요청은 받는 사람 1명에게만 가요' : ''}</span></div><button data-act="members">관리</button></div>` : ''}
       <div class="setrow"><div><span class="k">요청자에게 남긴 말</span><span class="v${said.length ? ' voice' : ''}">${said.length ? said.map(t => '“' + esc(t) + '”').join('<br>') : '없음'}</span></div><button data-act="open-status">바꾸기</button></div>
-      <div class="setrow"><div><span class="k">내 전화 연결 번호</span><span class="v">${CALL_LABEL[mm.call_type] || ''}${mm.call_type === 'none' ? '' : ' ' + esc(mm.phone || '')}</span></div><button data-act="open-set">바꾸기</button></div>
       <div class="spacer"></div>
       <button class="btn primary" data-act="sticker">내 QR 스티커</button>
-      <button class="btn ghost" data-act="test-push">알림 시험</button>
-      <p class="fine">
-        ${car.my_role === 'owner' ? '<button class="linkbtn" data-act="car-edit">차를 바꿨어요 (QR 그대로)</button> · <button class="linkbtn" data-act="car-del">이 차량 삭제</button>'
-          : '<button class="linkbtn" data-act="car-leave">이 차량에서 나가기</button>'}<br>
-        <button class="linkbtn" data-act="logout">로그아웃</button> · <button class="linkbtn" data-act="del-account">계정 탈퇴</button>
-      </p>
+      <p class="fine">차량·알림·전화걸기 제한·계정 설정은 아래 <b>관리</b> 탭에 있어요</p>
       ${NAV('home')}`;
+  },
+
+  /* 관리: 차량 · 전화걸기 제한 · 알림 · 계정 · 기타 */
+  manage: () => {
+    const mm = myMem(), owner = car.my_role === 'owner', full = isFull(), live = members.filter(liveMem).length;
+    const SR = (k, v, act, btn) => `<div class="setrow"><div><span class="k">${k}</span><span class="v">${v}</span></div>${act ? `<button data-act="${act}">${btn}</button>` : ''}</div>`;
+    const DL = [0, 10, 20, 30, 40, 50, 60], d = car.call_delay ?? 30;
+    const pTxt = { on: '켜짐 · 요청이 오면 진동과 함께 알려 드려요', denied: '차단됨 · 폰 설정 → 앱 → 저기요(또는 크롬) → 알림에서 허용해 주세요', unsupported: '이 브라우저는 알림을 지원하지 않아요' }[pState] || '꺼짐 · 켜야 앱을 닫아도 요청을 받아요';
+    return `${OBAR(carChip())}
+      <h2 class="big" style="margin-top:8px">관리</h2>
+      <div class="h">차량 관리</div>
+      <div class="mcar">${plateHTML(car.plate, 'mid')}<div class="tx"><b>${esc(car.nickname || '애칭 없음')}</b><span>${esc(carDesc(car) || '모델 정보 없음')}</span></div></div>
+      ${owner ? SR('차량 정보', '번호·애칭·모델·색상 · 차를 바꿔도 QR은 그대로', 'car-edit', '바꾸기') : ''}
+      ${SR('내 차량', `${cars.length}대 · 1인 최대 3대`, 'cars', '보기·추가')}
+      ${full ? SR('함께 쓰는 사람', `${live}명 · 요청은 받는 사람 1명에게만 가요`, 'members', '관리') : ''}
+      ${SR('내 QR 스티커', '인쇄용 PDF · 이미지 저장', 'sticker', '열기')}
+      ${full ? `<div class="h">전화걸기 제한</div>
+      <p class="muted" style="line-height:1.55">개인정보 보호를 위해, 차주가 정한 시간 안에 답하지 않을 때만 요청자에게 전화 걸기가 열려요. 메시지와 119·112 신고는 항상 쓸 수 있어요.</p>
+      <div class="chips c4" style="margin-top:8px">${DL.map(x => `<button class="chip${d === x ? ' on' : ''}" data-act="set-delay" data-k="${x}">${x === 0 ? '바로' : x + '초'}</button>`).join('')}</div>
+      <p class="muted" style="margin-top:6px">지금 설정: ${d === 0 ? '처음부터 전화 걸기 가능' : `${d}초 안에 답이 없으면 전화 걸기 가능`}</p>` : ''}
+      <div class="h">알림 설정</div>
+      ${SR('폰 알림', pTxt, pState === 'on' ? '' : 'enable-push', '켜기')}
+      ${testUntil > Date.now() ? `<div class="okline" id="o-test">지금 홈 화면으로 나가 보세요 · <b id="o-test-n">${Math.ceil((testUntil - Date.now()) / 1000)}</b>초 뒤 시험 알림이 울려요</div>`
+        : `<button class="btn soft sm" data-act="test-delay">10초 뒤 시험 알림 받기</button>
+      <p class="muted" style="margin-top:6px;line-height:1.5">누른 뒤 홈 화면으로 나가 보세요. 10초 뒤 알림이 울리면 준비 완료예요.</p>`}
+      <div class="h">계정 관리</div>
+      ${SR('내 이름 · 전화 연결 번호', `${esc(mm.name || '-')} · ${CALL_LABEL[mm.call_type] || ''}${mm.call_type === 'none' ? '' : ' ' + esc(mm.phone || '')}`, 'open-set', '바꾸기')}
+      ${SR('로그인 계정', `구글 · ${esc(me.email || '')}`, '', '')}
+      <div class="h">기타</div>
+      <div class="mlinks">
+        <a href="install.html">설치·알림 안내</a><a href="home.html">저기요 소개</a><a href="terms.html">이용약관</a><a href="privacy.html">개인정보처리방침</a>
+        ${owner ? '<button data-act="car-del">이 차량 삭제</button>' : '<button data-act="car-leave">이 차량에서 나가기</button>'}
+        <button data-act="logout">로그아웃</button><button data-act="del-account" class="warn">계정 탈퇴</button>
+      </div>
+      ${NAV('manage')}`;
   },
 
   /* 주차기록: 글자는 서버, 사진은 기록한 사람 폰에만 */
   parking: () => {
     const places = [...new Set(parks.map(p => p.place).filter(Boolean))].slice(0, 4), shared = members.filter(liveMem).length > 1;
     let lastDay = '';
-    const list = parks.map(p => {
+    const list = parks.slice(0, pkShow).map(p => {
       const d = dayText(p.created_at), head = d !== lastDay ? `<div class="pday">${d}</div>` : ''; lastDay = d;
       return `${head}<button class="plog" data-act="pk-open" data-id="${p.id}">
         <span class="t">${hhmm(p.created_at)}</span>
@@ -345,7 +377,7 @@ const W = {
       <p class="fine" style="text-align:left">사진은 이 폰에만 저장돼요. 앱을 지우거나 브라우저 기록을 지우면 사진도 사라져요.${shared ? ' 함께 쓰는 사람에게는 글만 보여요.' : ''}</p>
       <button class="btn primary" data-act="pk-save" id="pk-save"${pk.saving ? ' disabled' : ''}>${pk.saving ? '저장하는 중' : '기록 남기기'}</button>
       <div class="h" style="margin-top:28px">지난 기록</div>
-      ${parks.length ? `<div class="plist">${list}</div>` : '<p class="lead" style="margin-top:0">아직 주차기록이 없어요</p>'}
+      ${parks.length ? `<div class="plist">${list}</div>${parks.length > pkShow ? `<button class="btn soft sm" data-act="pk-more">더 보기 (${parks.length - pkShow}개 더)</button>` : ''}` : '<p class="lead" style="margin-top:0">아직 주차기록이 없어요</p>'}
       ${NAV('parking')}`;
   },
 
@@ -392,14 +424,19 @@ const W = {
       ${chatBtn()}`,
 
   records: () => {
-    const since = Date.now() - 30 * 24 * 3600e3, list = recs.filter(r => new Date(r.created_at) > since);
+    const list = recStats, pages = Math.max(1, Math.ceil(recTotal / 10));
+    const from = Math.max(0, Math.min(recPage - 2, pages - 5)), nums = [...Array(Math.min(5, pages)).keys()].map(i => from + i);
+    const pager = pages > 1 ? `<div class="pager"><button data-act="rec-page" data-k="${recPage - 1}"${recPage === 0 ? ' disabled' : ''}>‹ 이전</button>${nums.map(n => `<button data-act="rec-page" data-k="${n}" class="${n === recPage ? 'on' : ''}">${n + 1}</button>`).join('')}<button data-act="rec-page" data-k="${recPage + 1}"${recPage >= pages - 1 ? ' disabled' : ''}>다음 ›</button></div>` : '';
     const answered = list.filter(r => r.replied_at), rate = list.length ? Math.round(answered.length / list.length * 100) : 0;
     const avg = answered.length ? answered.reduce((s, r) => s + (new Date(r.replied_at) - new Date(r.created_at)), 0) / answered.length : 0;
     return `${OBAR(carChip())}
-      <div class="h" style="margin-top:6px">요청기록 · 최근 30일</div>
+      <div class="h" style="margin-top:6px">최근 30일</div>
       <div class="stats"><div><b>${list.length}</b><span>받은 요청</span></div><div><b>${rate}%</b><span>응답률</span></div><div><b>${answered.length ? secs(avg) : '-'}</b><span>평균 응답</span></div></div>
       ${car.my_role === 'temp' ? '<p class="muted" style="margin-top:8px">임시 운전자는 내가 받은 요청만 보여요.</p>' : ''}
+      <div class="h">전체 요청기록</div>
       ${recordListHTML(recs)}
+      ${pager}
+      ${recTotal ? `<p class="muted center" style="margin-top:6px">전체 ${recTotal}건 · ${recPage * 10 + 1}~${Math.min(recTotal, recPage * 10 + 10)}번째</p>` : ''}
       ${NAV('records')}`;
   },
   record: () => `<div class="appbar"><button class="back" data-act="records" aria-label="뒤로">‹</button>기록 상세</div>
@@ -413,6 +450,7 @@ function render(keepScroll) {
   if (!me || !car) h = W.welcome();
   else if (view === 'records' && !active) h = W.records();
   else if (view === 'parking' && !active) h = W.parking();
+  else if (view === 'manage' && !active) h = W.manage();
   else if (view === 'record' && rec && !active) h = W.record();
   else if (!active) h = W.idle();
   else if (active.status === 'ringing') { cls = active.level === 'urgent' ? 'app ring alert' : 'app ring'; h = W.ring(); }
@@ -431,6 +469,11 @@ function updateMsgs() {
   if (box && active) { const h = msgHTML(active, aMsgs, 'o', aUrls); if (box.dataset.h !== h) { box.dataset.h = h; box.innerHTML = h; box.scrollTop = box.scrollHeight; } }
 }
 function tick() {
+  if (testUntil) {
+    const n = Math.ceil((testUntil - Date.now()) / 1000);
+    if (n > 0) setText('#o-test-n', n);
+    else { testUntil = 0; if (view === 'manage' && !active) render(true); }
+  }
   if (!active || view !== 'home') return;
   if (active.status === 'ringing') {
     const el = Date.now() - new Date(active.feedback_at || active.created_at).getTime();
@@ -449,9 +492,84 @@ function tick() {
   if (active.status === 'resolving') setText('#o-auto', mmss(Math.max(0, new Date(active.resolve_req_at).getTime() + 5 * 60000 - Date.now())));
 }
 
+/* ---------- 차량 정보 입력 (번호·애칭·모델 검색·색상) — 가입·차량 추가·차 정보 바꾸기 공통 ---------- */
+const vnorm = t => String(t || '').toLowerCase().replace(/[\s\-_.·()]/g, '');
+const yrText = y => y && y.length ? `${y[0]}~${y[1] >= new Date().getFullYear() ? '현재' : y[1]}` : '';
+function carSearch(q) {
+  const n = vnorm(q); if (!n) return [];
+  const out = [];
+  for (const e of (window.CAR_MODELS || [])) {
+    const keys = [e.model, ...(e.aliases || []), (e.maker || '') + e.model, (e.makerEn || '') + e.model].map(vnorm);
+    let sc = -1;
+    for (const k of keys) { if (k === n) sc = Math.max(sc, 3); else if (k.startsWith(n)) sc = Math.max(sc, 2); else if (k.includes(n)) sc = Math.max(sc, 1); }
+    if (sc >= 0) out.push([sc, e]);
+  }
+  return out.sort((a, b) => b[0] - a[0] || (b[1].years?.[1] || 0) - (a[1].years?.[1] || 0) || (b[1].years?.[0] || 0) - (a[1].years?.[0] || 0)).slice(0, 10).map(x => x[1]);
+}
+const findModel = c => c.model_gen ? (window.CAR_MODELS || []).find(e => e.maker === c.maker && e.model === c.model && e.gen === c.model_gen) : null;
+/* c: 기존 차량(바꾸기) 또는 null(새로 등록) */
+function freshVf(c) {
+  const hit = c && c.model ? findModel(c) : null;
+  return {
+    plate: c?.plate || '', nick: c?.nickname || '', q: '',
+    pick: c && c.model && !hit ? null : hit,
+    manual: !!(c && (c.kind || c.model) && !hit),
+    maker: c?.maker || '', model: c?.model || '', kind: c?.kind === '승합' ? '밴' : (c?.kind || null),
+    color: c?.color || null, colorOther: false, colorText: ''
+  };
+}
+const vfColors = () => {
+  const off = vf.pick && !vf.manual && vf.pick.colors && vf.pick.colors.length ? vf.pick.colors : null;
+  const list = off ? [...off] : [...GENERIC_COLORS];
+  if (vf.color && !list.includes(vf.color)) list.unshift(vf.color);
+  return { list, official: !!off };
+};
+const vfColorVal = () => vf.colorOther ? vf.colorText.trim() : vf.color;
+function vfOK() {
+  if (!plateOK(vf.plate) || !vfColorVal()) return false;
+  if (vf.pick && !vf.manual) return true;
+  return vf.manual && !!vf.kind;
+}
+function vfPatch() {
+  const base = { plate: fmtPlate(vf.plate), nickname: vf.nick.trim() || null, color: vfColorVal() };
+  if (vf.pick && !vf.manual) return { ...base, maker: vf.pick.maker, model: vf.pick.model, model_gen: vf.pick.gen || null, kind: vf.pick.body };
+  return { ...base, maker: vf.maker.trim() || null, model: vf.model.trim() || null, model_gen: null, kind: vf.kind };
+}
+const vfKey = () => [vf.pick ? vf.pick.maker + vf.pick.model + vf.pick.gen : '', vf.manual, vf.kind, vf.color, vf.colorOther].join('|');
+function vfResHTML() {
+  const q = vf.q.trim();
+  vfLast = carSearch(q);
+  const items = vfLast.map((e, i) => `<button class="vfitem" data-act="vf-pick" data-k="${i}"><b>${esc(e.maker)} ${esc(e.model)}</b><span>${esc(e.gen || '')}${e.years ? ' · ' + yrText(e.years) : ''} · ${esc(e.body)}</span></button>`).join('');
+  return `${q && !vfLast.length ? '<p class="muted" style="margin:8px 0 0">찾는 모델이 목록에 없어요</p>' : ''}${items}
+    <button class="vfitem other" data-act="vf-manual"><b>목록에 없어요 · 기타 (직접 입력)</b><span>메이커·모델·차종을 직접 적어요</span></button>`;
+}
+function vfHTML() {
+  const sel = vf.pick && !vf.manual ? vf.pick : null, { list, official } = vfColors();
+  const head = sel
+    ? `<div class="vfsel"><div><b>${esc(sel.maker)} ${esc(sel.model)}</b><span>${esc(sel.gen || '')}${sel.years ? ' · ' + yrText(sel.years) : ''} · ${esc(sel.body)}</span></div><button class="linkbtn" data-act="vf-reset">다시 고르기</button></div>`
+    : vf.manual
+      ? `<div class="vfsel"><div><b>기타 (직접 입력)</b><span>목록에 없는 차량</span></div><button class="linkbtn" data-act="vf-reset">모델 검색으로</button></div>
+        <div class="row" style="margin-top:6px"><input class="fi" id="vf-maker" maxlength="20" placeholder="메이커 (예: 현대)" value="${esc(vf.maker)}" autocomplete="off"><input class="fi" id="vf-model" maxlength="30" placeholder="모델 (예: 그레이스)" value="${esc(vf.model)}" autocomplete="off"></div>
+        <div class="h">차종</div>
+        <div class="chips c4">${BODY_TYPES.map(k => `<button class="chip${vf.kind === k ? ' on' : ''}" data-act="vf-kind" data-k="${k}">${k}</button>`).join('')}</div>`
+      : `<input class="fi" id="vf-q" maxlength="30" placeholder="모델명 검색 (예: 쏘렌토, 아반떼, 모델 Y)" value="${esc(vf.q)}" autocomplete="off" enterkeyhint="search">
+        <div class="vfres" id="vf-res">${vfResHTML()}</div>`;
+  return `
+    <div class="h">차량번호</div>
+    <input class="fi" id="vf-plate" maxlength="12" placeholder="예: 12가 3456" value="${esc(vf.plate)}" autocomplete="off">
+    <div class="h">애칭 <span class="opt-tag">선택</span></div>
+    <input class="fi" id="vf-nick" maxlength="12" placeholder="예: 아빠차, 출근용 (나와 함께 쓰는 사람에게만 보여요)" value="${esc(vf.nick)}" autocomplete="off">
+    <div class="h">모델</div>
+    ${head}
+    <div class="h">색상${official ? ' <span class="opt-tag">이 모델의 정식 색상</span>' : ''}</div>
+    <div class="chips ${official ? 'c2' : 'c3'}">${list.map(k => `<button class="chip${!vf.colorOther && vf.color === k ? ' on' : ''}" data-act="vf-color" data-k="${esc(k)}">${esc(k)}</button>`).join('')}<button class="chip${vf.colorOther ? ' on' : ''}" data-act="vf-color-other">기타 (직접 입력)</button></div>
+    ${vf.colorOther ? `<input class="fi" id="vf-colortext" maxlength="20" placeholder="색상 이름 (예: 무광 회색)" value="${esc(vf.colorText)}" autocomplete="off">` : ''}`;
+}
+const updVfBtn = () => { updSuBtn(); const b = $('#ce-save'); if (b) b.disabled = !vfOK(); };
+
 /* ---------- 겹쳐 뜨는 화면 ---------- */
 /* 가입(첫 차량) 1~5단계, 차량 추가는 1·3·5단계만 */
-const freshSu = add => ({ steps: add ? [1, 3, 5] : [1, 2, 3, 4, 5], i: 0, add, plate: '', kind: null, color: null, name: prof.name || googleName(),
+const freshSu = add => ({ steps: add ? [1, 3, 5] : [1, 2, 3, 4, 5], i: 0, add, name: prof.name || googleName(),
   phone: '', codeSent: false, code: '', verified: false, agree: false, callPhone: prof.phone || '', callNone: !!prof.phone && prof.call_type === 'none',
   push: null, pushMsg: '', saving: false });
 const sstep = () => su.steps[su.i];
@@ -460,26 +578,20 @@ const plateOK = v => /^\d{2,3}[가-힣]\d{4}$/.test(String(v).replace(/\s/g, '')
 const fmtPlate = v => { const t = String(v).replace(/\s/g, ''); return plateOK(t) ? t.slice(0, -4) + ' ' + t.slice(-4) : String(v).trim(); };
 function suOK() {
   const s = sstep();
-  if (s === 1) return plateOK(su.plate) && !!su.kind && !!su.color;
+  if (s === 1) return vfOK();
   if (s === 2) return su.verified && su.agree && !!su.name.trim();
   if (s === 3) return !su.saving && (su.callNone || phoneOK(su.callPhone));
   if (s === 4) return !su.saving;
   return true;
 }
 const updSuBtn = () => { const b = $('#su-next'); if (b) b.disabled = !suOK(); };
-const suKey = () => [su.i, su.codeSent, !!su.code, su.verified, su.callNone, su.push, su.pushMsg, su.kind, su.color, su.saving].join(',');
+const suKey = () => [su.i, su.codeSent, !!su.code, su.verified, su.callNone, su.push, su.pushMsg, su.saving, sstep() === 1 ? vfKey() : ''].join(',');
 const SU_T = ['', '차량 등록', '본인 확인', '연락 방식', '알림 허용', '내 QR 스티커'];
 
 function signupOv() {
   const s = sstep(), lastInput = su.steps[su.steps.length - 2];
   let b = '';
-  if (s === 1) b = `
-    <div class="h">차량번호</div>
-    <input class="fi" id="su-plate" maxlength="12" placeholder="예: 12가 3456" value="${esc(su.plate)}" autocomplete="off">
-    <div class="h">차종</div>
-    <div class="chips c4">${KINDS.map(k => `<button class="chip${su.kind === k ? ' on' : ''}" data-act="su-kind" data-k="${k}">${k}</button>`).join('')}</div>
-    <div class="h">색상</div>
-    <div class="chips c3">${COLORS.map(k => `<button class="chip${su.color === k ? ' on' : ''}" data-act="su-color" data-k="${k}">${k}</button>`).join('')}</div>
+  if (s === 1) b = `${vfHTML()}
     <p class="muted" style="margin-top:14px;line-height:1.5">요청자는 QR을 찍은 뒤 번호판의 가려진 숫자를 맞혀야 요청할 수 있어요. 같은 차량번호는 1번만 등록돼요.</p>
     ${su.add ? `<p class="muted" style="margin-top:6px">차량 ${ownCount() + 1}번째 등록 · 1인 최대 3대</p>` : ''}`;
   else if (s === 2) b = `
@@ -561,7 +673,7 @@ function carsOv() {
   return `<div class="ov"><div class="ov-h"><button class="back" data-act="close-ov" aria-label="닫기">‹</button><div><b>내 차량</b><div class="muted">요청이 오면 그 차량 화면이 자동으로 열려요</div></div></div>
     <div class="ov-body">
       <div class="list">${cars.map(c => `<button class="li${c.id === car.id ? ' on' : ''}" data-act="car-pick" data-id="${c.id}">
-        <span class="tx"><span class="t">${esc(c.plate)}</span><span class="s">${esc(c.color || '')} ${esc(c.kind || '')} · ${ROLE_LABEL[c.my_role]}${c.my_role === 'temp' ? ' · ' + endText(c.my_ends) + '까지' : ''}</span></span>
+        <span class="tx"><span class="t">${esc(c.nickname ? c.nickname + ' · ' + c.plate : c.plate)}</span><span class="s">${esc(carDesc(c))} · ${ROLE_LABEL[c.my_role]}${c.my_role === 'temp' ? ' · ' + endText(c.my_ends) + '까지' : ''}</span></span>
         ${c.id === car.id ? '<span class="st">보는 중</span>' : ''}</button>`).join('')}</div>
       ${ownCount() < 3 ? `<button class="btn soft" data-act="car-add">차량 추가 (${ownCount()}/3)</button>` : '<p class="muted" style="margin-top:12px">차량은 1인 최대 3대까지 등록할 수 있어요.</p>'}
       <p class="muted" style="margin-top:10px;line-height:1.5">QR 스티커는 차량마다 1개씩이에요. 공동차주로 초대받은 차량도 3대 안에 포함돼요(임시 운전자는 제외).</p>
@@ -627,19 +739,14 @@ function fwdOv() {
       ${fwdTargets().map(m => `<button class="opt" data-act="fwd-to" data-u="${m.uid}"><b>${esc(m.name || ROLE_LABEL[m.role])}</b><p>${ROLE_LABEL[m.role]}${m.uid === car.recv ? ' · 지금 받는 사람' : ''}</p></button>`).join('')}
     </div></div>`;
 }
-/* 차를 바꿨을 때: QR은 그대로, 차량 정보만 */
+/* 차량 정보 바꾸기 (차를 바꿨을 때도): QR은 그대로 */
 function carEditOv() {
-  return `<div class="ov"><div class="ov-h"><button class="back" data-act="close-ov" aria-label="닫기">‹</button><div><b>차를 바꿨어요</b><div class="muted">QR 스티커는 그대로 써요</div></div></div>
+  return `<div class="ov"><div class="ov-h"><button class="back" data-act="close-ov" aria-label="닫기">‹</button><div><b>차량 정보</b><div class="muted">차를 바꿔도 QR 스티커는 그대로 써요</div></div></div>
     <div class="ov-body">
-      <p class="muted" style="line-height:1.55">새 차 정보로 바꾸면 붙여 둔 QR이 새 차로 연결돼요. 지난 요청·주차기록과 함께 쓰는 사람은 그대로 남아요.</p>
-      <div class="h">차량번호</div>
-      <input class="fi" id="ce-plate" maxlength="12" placeholder="예: 12가 3456" value="${esc(ce.plate)}" autocomplete="off">
-      <div class="h">차종</div>
-      <div class="chips c4">${KINDS.map(k => `<button class="chip${ce.kind === k ? ' on' : ''}" data-act="ce-kind" data-k="${k}">${k}</button>`).join('')}</div>
-      <div class="h">색상</div>
-      <div class="chips c3">${COLORS.map(k => `<button class="chip${ce.color === k ? ' on' : ''}" data-act="ce-color" data-k="${k}">${k}</button>`).join('')}</div>
-      <button class="btn primary" data-act="ce-save">저장</button>
-    </div></div>`;
+      <p class="muted" style="line-height:1.55">새 차로 바꾸면 붙여 둔 QR이 새 차로 연결돼요. 지난 요청·주차기록과 함께 쓰는 사람은 그대로 남아요.</p>
+      ${vfHTML()}
+    </div>
+    <div class="ov-foot"><button class="btn primary" id="ce-save" data-act="ce-save"${vfOK() ? '' : ' disabled'}>저장</button></div></div>`;
 }
 function curOvKey() {
   if (ov === 'signup') return 'signup|' + suKey();
@@ -652,17 +759,19 @@ function curOvKey() {
   if (ov === 'members') return 'members|' + (inv?.code || '') + '|' + members.map(m => m.uid).join() + '|' + car?.recv;
   if (ov === 'join') return 'join|' + join?.none + '|' + join?.saving + '|' + pState;
   if (ov === 'fwd') return 'fwd|' + (active?.id || '');
-  if (ov === 'caredit') return 'caredit|' + ce.kind + '|' + ce.color;
+  if (ov === 'caredit') return 'caredit|' + vfKey();
   return ov || '';
 }
 function renderOv(force) {
   if ((ov === 'chat' || ov === 'fwd') && !active) ov = null;
   if (['sticker', 'set', 'status', 'cars', 'members', 'caredit'].includes(ov) && !car) ov = null;
-  const k = curOvKey(); if (!force && k === ovKey) return; ovKey = k;
+  const k = curOvKey(); if (!force && k === ovKey) return;
+  const same = ovKey.split('|')[0] === k.split('|')[0], keepY = same ? ($('.ov-body')?.scrollTop || 0) : 0; ovKey = k;
   OV.innerHTML = ov === 'signup' ? signupOv() : ov === 'sticker' ? stickerOv() : ov === 'set' ? setOv() : ov === 'status' ? statusOv() : ov === 'park' && pkOpen ? parkOv()
     : ov === 'chat' ? chatOvHTML(`${whoWith()} 메시지`, `${KIND_LABEL[active.kind]}, 메시지에는 번호가 보이지 않아요`, QUICK_OF(active, 'o'), freeInput)
     : ov === 'photo' ? photoOvHTML(photoList, photoI) : ov === 'cars' ? carsOv() : ov === 'members' ? membersOv()
     : ov === 'join' ? joinOv() : ov === 'fwd' ? fwdOv() : ov === 'caredit' ? carEditOv() : '';
+  if (keepY) { const ob = $('.ov-body'); if (ob) ob.scrollTop = keepY; }
   if (ov === 'chat') { unread = 0; updateMsgs(); }
 }
 
@@ -670,7 +779,7 @@ function renderOv(force) {
 async function createCar() {
   su.saving = true; renderOv(true);
   const { data, error } = await sb.from('cars').insert({
-    plate: fmtPlate(su.plate), kind: su.kind, color: su.color,
+    ...vfPatch(),
     phone: su.callNone ? null : su.callPhone, call_type: su.callNone ? 'none' : callTypeOf(su.callPhone), perm_noti: su.push === 'on'
   }).select().single();
   if (error) { su.saving = false; toast('저장하지 못했어요: ' + errText(error), 4500); renderOv(true); return; }
@@ -762,7 +871,7 @@ async function acceptJoin() {
   toast(role === 'temp' ? '참여했어요. 정한 시각까지 이 차의 연락을 받아요' : "참여했어요. '내가 받기'를 누르면 연락을 받아요", 4000);
 }
 async function loadParks() {
-  const { data } = await sb.from('parking_logs').select('*').eq('car_id', car.id).order('created_at', { ascending: false }).limit(60);
+  const { data } = await sb.from('parking_logs').select('*').eq('car_id', car.id).order('created_at', { ascending: false }).limit(200);
   parks = data || [];
   for (const p of parks) if (p.photo_key && !(p.photo_key in purls)) {
     try { const b = await idb.get(p.photo_key); purls[p.photo_key] = b ? URL.createObjectURL(b) : ''; } catch (e) { purls[p.photo_key] = ''; }
@@ -799,10 +908,17 @@ async function sendMsg(text) {
   if (!aMsgs.some(x => x.id === data.id)) aMsgs.push(data);
   updateMsgs();
 }
-async function openRecords() {
+async function openRecords(page) {
+  page = Math.max(0, +page || 0);
   await loadMembers();
-  const { data } = await sb.from('requests').select('*').eq('car_id', car.id).order('created_at', { ascending: false }).limit(100);
-  recs = data || []; view = 'records'; rec = null; render(); scrollTo(0, 0);
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const [p, st] = await Promise.all([
+    sb.from('requests').select('*', { count: 'exact' }).eq('car_id', car.id).order('created_at', { ascending: false }).range(page * 10, page * 10 + 9),
+    sb.from('requests').select('created_at, replied_at').eq('car_id', car.id).gte('created_at', since).limit(1000)
+  ]);
+  if (page > 0 && (p.error || !(p.data || []).length)) return openRecords(Math.max(0, Math.ceil((p.count || 0) / 10) - 1));
+  recs = p.data || []; recTotal = p.count || 0; recPage = page; recStats = st.data || [];
+  view = 'records'; rec = null; render(); scrollTo(0, 0);
 }
 async function openRecord(id) {
   const r = recs.find(x => x.id === id); if (!r) return;
@@ -858,8 +974,8 @@ document.addEventListener('click', async e => {
     case 'logout': await logout(); break;
     case 'del-account': await deleteAccount(); break;
     /* 차량 등록 · 추가 */
-    case 'signup': su = freshSu(false); ov = 'signup'; renderOv(); break;
-    case 'car-add': su = freshSu(true); ov = 'signup'; renderOv(); break;
+    case 'signup': su = freshSu(false); vf = freshVf(null); ov = 'signup'; renderOv(); break;
+    case 'car-add': su = freshSu(true); vf = freshVf(null); ov = 'signup'; renderOv(); break;
     case 'su-back': if (su.i > 0) su.i--; else ov = null; renderOv(); break;
     case 'su-next': {
       if (!suOK()) return;
@@ -869,8 +985,12 @@ document.addEventListener('click', async e => {
       if (su.steps[su.i + 1] === 5) { await createCar(); return; }
       su.i++; renderOv(); break;
     }
-    case 'su-kind': su.kind = k; renderOv(); break;
-    case 'su-color': su.color = k; renderOv(); break;
+    case 'vf-pick': { const e = vfLast[+k]; if (!e) break; vf.pick = e; vf.manual = false; if (vf.color && e.colors?.length && !e.colors.includes(vf.color)) vf.color = null; renderOv(true); updVfBtn(); break; }
+    case 'vf-manual': vf.manual = true; vf.pick = null; if (!vf.model) vf.model = vf.q.trim(); renderOv(true); updVfBtn(); setTimeout(() => $(vf.maker ? '#vf-model' : '#vf-maker')?.focus(), 60); break;
+    case 'vf-reset': vf.pick = null; vf.manual = false; vf.q = ''; renderOv(true); updVfBtn(); setTimeout(() => $('#vf-q')?.focus(), 60); break;
+    case 'vf-kind': vf.kind = k; renderOv(true); updVfBtn(); break;
+    case 'vf-color': vf.color = b.dataset.k; vf.colorOther = false; renderOv(true); updVfBtn(); break;
+    case 'vf-color-other': vf.colorOther = true; renderOv(true); updVfBtn(); setTimeout(() => $('#vf-colortext')?.focus(), 60); break;
     case 'su-code':
       if (su.phone.replace(/\D/g, '').length < 10) return;
       su.codeSent = true; su.code = ''; renderOv();
@@ -894,7 +1014,7 @@ document.addEventListener('click', async e => {
       if (ov === 'signup') { su.pushMsg = msg; renderOv(true); } else toast(msg, 4000);
       break;
     }
-    case 'enable-push': { const r = await enablePush(me.id); pState = await pushState(); toast(r.ok ? '알림이 켜졌어요' : pushWhy(r.why), 4500); render(); break; }
+    case 'enable-push': { const r = await enablePush(me.id); pState = await pushState(); toast(r.ok ? '알림이 켜졌어요. 관리 탭에서 시험 알림을 받아 보세요' : pushWhy(r.why), 4500); render(true); break; }
     /* 차량 전환 · 함께 쓰기 */
     case 'cars': ov = 'cars'; renderOv(); break;
     case 'car-pick': {
@@ -928,14 +1048,12 @@ document.addEventListener('click', async e => {
     }
     case 'car-leave': await leaveCar(); break;
     case 'car-del': await deleteCar(); break;
-    case 'car-edit': ce = { plate: car.plate, kind: car.kind, color: car.color }; ov = 'caredit'; renderOv(); break;
-    case 'ce-kind': ce.kind = k; renderOv(); break;
-    case 'ce-color': ce.color = k; renderOv(); break;
+    case 'car-edit': vf = freshVf(car); ov = 'caredit'; renderOv(true); break;
     case 'ce-save': {
-      if (!plateOK(ce.plate)) { toast('차량번호를 확인해 주세요 (예: 12가 3456)'); break; }
-      const { error } = await sb.from('cars').update({ plate: fmtPlate(ce.plate), kind: ce.kind, color: ce.color }).eq('id', car.id);
+      if (!vfOK()) { toast(plateOK(vf.plate) ? '모델과 색상을 골라 주세요' : '차량번호를 확인해 주세요 (예: 12가 3456)'); break; }
+      const { error } = await sb.from('cars').update(vfPatch()).eq('id', car.id);
       if (error) { toast('저장하지 못했어요: ' + errText(error), 4500); break; }
-      await loadCars(); ov = null; toast('새 차 정보로 바꿨어요. QR은 그대로 써요'); render(); break;
+      await loadCars(); ov = null; toast('차량 정보를 저장했어요. QR은 그대로 써요'); render(); break;
     }
     /* 초대 수락 */
     case 'jn-call': join.none = k === 'none'; renderOv(); break;
@@ -988,11 +1106,29 @@ document.addEventListener('click', async e => {
     case 'photo': photoList = view === 'record' && rec ? rec.urls : aUrls; photoI = +b.dataset.i; ov = 'photo'; renderOv(); break;
     case 'save-photos': { const t = view === 'record' && rec ? rec : { r: active, urls: aUrls }; if (t.r) await savePhotos(t.r, t.urls); break; }
     /* 기록 */
-    case 'records': await openRecords(); break;
+    case 'records': await openRecords(recPage); break;
+    case 'rec-page': if (!b.disabled) await openRecords(+k); break;
+    case 'pk-more': pkShow += 10; render(true); break;
+    case 'hint-off': localStorage.setItem(HINT_OFF, '1'); render(true); break;
+    case 'set-delay': {
+      const v = Math.max(0, Math.min(60, +k));
+      const { error } = await sb.from('cars').update({ call_delay: v }).eq('id', car.id);
+      if (error) { toast('저장하지 못했어요: ' + errText(error)); break; }
+      car.call_delay = v; toast(v === 0 ? '요청자가 처음부터 전화할 수 있어요' : `${v}초 안에 답이 없을 때만 전화 걸기가 열려요`); render(true); break;
+    }
+    case 'test-delay': {
+      if (pState !== 'on') { const r0 = await enablePush(me.id); pState = await pushState(); if (!r0.ok) { toast(pushWhy(r0.why), 4500); render(true); break; } }
+      const r = await notify('test', null, { delay: 10 });
+      if (r?.error) { toast('시험 알림을 보내지 못했어요: ' + r.error, 4000); break; }
+      if (!r?.subs) { toast('이 폰의 알림 구독이 없어요. 알림을 먼저 켜 주세요', 4000); break; }
+      testUntil = Date.now() + 10000; render(true); break;
+    }
+
     case 'tab':
       if (k === 'home') { view = 'home'; rec = null; render(); scrollTo(0, 0); }
-      else if (k === 'records') await openRecords();
-      else { if (!pk) pk = freshPk(); view = 'parking'; render(); scrollTo(0, 0); loadParks().then(() => { if (view === 'parking') render(true); }); }
+      else if (k === 'records') await openRecords(0);
+      else if (k === 'manage') { await loadMembers(); pState = await pushState(); view = 'manage'; render(); scrollTo(0, 0); }
+      else { if (!pk) pk = freshPk(); pkShow = 2; view = 'parking'; render(); scrollTo(0, 0); loadParks().then(() => { if (view === 'parking') render(true); }); }
       break;
     case 'pk-place': pk.place = b.dataset.k; render(true); break;
     case 'pk-floor': pk.floor = pk.floor === k ? null : k; render(true); break;
@@ -1020,7 +1156,12 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => {
   const id = e.target.id, v = e.target.value;
-  if (id === 'su-plate') { su.plate = v; updSuBtn(); }
+  if (id === 'vf-plate') { vf.plate = v; updVfBtn(); }
+  else if (id === 'vf-nick') vf.nick = v;
+  else if (id === 'vf-q') { vf.q = v; const r = $('#vf-res'); if (r) r.innerHTML = vfResHTML(); }
+  else if (id === 'vf-maker') vf.maker = v;
+  else if (id === 'vf-model') { vf.model = v; updVfBtn(); }
+  else if (id === 'vf-colortext') { vf.colorText = v; updVfBtn(); }
   else if (id === 'su-name') { su.name = v; updSuBtn(); }
   else if (id === 'sd-text') {
     sd.text = v;
@@ -1032,7 +1173,6 @@ document.addEventListener('input', e => {
   else if (id === 'pk-memo') pk.memo = v;
   else if (id === 'jn-name') join.name = v;
   else if (id === 'st-name') st.name = v;
-  else if (id === 'ce-plate') ce.plate = v;
   else if (id === 'su-phone') {
     const f = fmtPhone(v); if (v !== f) e.target.value = f; su.phone = f;
     const b = $('#su-codebtn'); if (b) b.disabled = su.phone.replace(/\D/g, '').length < 10;

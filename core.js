@@ -143,6 +143,12 @@ const leaveText = c => timeValid(c.leave_at, c.leave_set_at || c.status_at, 30) 
 const STATUS = { ringing: '응답 대기', replied: '답장함', resolving: '해결 확인 중', done: '완료', cancelled: '취소' };
 const CALL_LABEL = { safe: '0507 안심번호', real: '휴대폰 번호', none: '전화 받지 않음' };
 const ROLE_LABEL = { owner: '본 차주', co: '공동차주', temp: '임시 운전자' };
+/* 차종·색상 (모델을 고르면 차종·메이커·모델이 자동으로 채워짐) */
+const BODY_TYPES = ['승용', '해치백', 'SUV', '밴', '트럭', '버스', '이륜차', '기타'];
+const GENERIC_COLORS = ['흰색', '검정', '회색', '은색', '파랑', '남색', '빨강', '갈색', '베이지', '초록', '노랑', '주황'];
+/* 차 설명: "흰색 기아 쏘렌토" (모델이 없으면 "흰색 SUV") */
+const carDesc = c => c ? [c.color, c.model ? [c.maker, c.model].filter(Boolean).join(' ') : [c.maker, c.kind].filter(Boolean).join(' ')].filter(Boolean).join(' ') : '';
+const carName = c => c ? (c.nickname || c.plate) : '';
 const KIND_LABEL = { move: '주차 이동 요청', acc: '사고 알림', bb: '블랙박스 영상 요청', etc: '기타 알림' };
 const locText = l => l ? [l.floor, l.zone].filter(Boolean).join(' ') + (l.memo ? ` (${l.memo})` : '') : '';
 const headOf = r => r.kind === 'acc' ? `사고 알림 ${r.acc?.name || ''}`.trim()
@@ -178,12 +184,28 @@ function notify(kind, request_id, extra) {
     .catch(e => ({ error: String(e) }));
 }
 const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...b].map(c => c.charCodeAt(0))); };
+/* 알림 상태: 구독이 있으면 '켜짐' (설치형 앱에서는 권한 값이 늦게 바뀌는 경우가 있어 구독 여부를 먼저 봄) */
 async function pushState() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
-  if (Notification.permission !== 'granted') return Notification.permission;  // default | denied
+  if (Notification.permission === 'denied') return 'denied';
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) return 'on';
+  } catch (e) { }
+  return Notification.permission === 'granted' ? 'nosub' : 'default';
+}
+/* 이미 있는 구독을 권한 요청 없이 서버 기록에 맞춤 (계정을 옮긴 경우 등) */
+async function syncPush(uid) {
   const reg = await navigator.serviceWorker.getRegistration();
   const sub = reg && await reg.pushManager.getSubscription();
-  return sub ? 'on' : 'nosub';
+  if (!sub) return false;
+  const j = sub.toJSON();
+  const { data } = await sb.from('push_subs').select('id').eq('endpoint', j.endpoint).eq('user_id', uid).limit(1);
+  if (data?.length) return true;
+  await sb.from('push_subs').delete().eq('endpoint', j.endpoint);
+  const { error } = await sb.from('push_subs').insert({ endpoint: j.endpoint, sub: j, user_id: uid });
+  return !error;
 }
 async function enablePush(uid) {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window))
