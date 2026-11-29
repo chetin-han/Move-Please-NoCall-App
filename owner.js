@@ -23,6 +23,8 @@ const pushWhy = w => ({
   unsupported: '이 브라우저는 폰 알림을 지원하지 않아요. 크롬(안드로이드) 또는 홈 화면에 추가한 앱(아이폰)으로 열어 주세요.'
 })[w] || ('알림을 켜지 못했어요: ' + w);
 const OPEN = ['ringing', 'replied', 'resolving'];
+/* 알림 상태: 정식 앱이면 앱이 알려 준 허용 여부, 아니면 웹 알림 상태 */
+const refreshP = async () => isNativeApp() ? (localStorage.getItem('jg-np') === '0' ? 'app-off' : 'on') : await pushState();
 const errText = e => {
   const m = String(e?.message || e || '');
   if (m.includes('plate_taken')) return '이미 등록된 차량번호예요. 그 차의 차주에게 공동차주 초대를 받아 주세요.';
@@ -52,9 +54,10 @@ async function boot() {
   }
   me = u;
   if (!me) { render(); if (authErr) toast(errText(authErr), 5000); return; }
-  pState = await pushState();
-  if (pState === 'on') { try { await syncPush(me.id); } catch (e) { } }
-  else if (pState === 'nosub' && Notification.permission === 'granted') { try { await enablePush(me.id); } catch (e) { } pState = await pushState(); }
+  pState = await refreshP();
+  if (isNativeApp()) { try { await registerFcm(me.id); } catch (e) { } pState = localStorage.getItem('jg-np') === '0' ? 'app-off' : 'on'; }
+  else if (pState === 'on') { try { await syncPush(me.id); } catch (e) { } }
+  else if (pState === 'nosub' && Notification.permission === 'granted') { try { await enablePush(me.id); } catch (e) { } pState = await refreshP(); }
   await loadCars();
   if (joinCode) await openJoin(joinCode);
   if (car) { await loadActive(); subscribe(); await handleParams(); loadParks().then(() => { if (!active && view === 'home') render(); }); }
@@ -63,7 +66,7 @@ async function boot() {
   setInterval(tick, 500);
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden || !me) return;
-    pState = await pushState(); await loadCars(); if (car) await loadActive(); render();
+    pState = await refreshP(); await loadCars(); if (car) await loadActive(); render();
   });
 }
 /* 구글 로그인 뒤 주소에 붙어 오는 값 정리 (초대 코드 등은 남김) */
@@ -299,7 +302,7 @@ const W = {
     const said = statusLines(), last = parks[0], mm = myMem(), o = others[0];
     const recvLine = (car.recv === me.id ? `나${mm.name ? ' (' + esc(mm.name) + ')' : ''}` : car.recv_role === 'temp' ? `임시 운전자 ${esc(car.recv_name || '')}` : esc(car.recv_name || '다른 사용자'))
       + (car.recv_role === 'temp' ? ` · ${endText((members.find(m => m.uid === car.recv) || {}).ends_at || car.my_ends)}까지` : '');
-    const showHint = pState !== 'on' && !localStorage.getItem(HINT_OFF);
+    const showHint = pState !== 'on' && !isNativeApp() && !localStorage.getItem(HINT_OFF);
     return `${OBAR(carChip())}
       ${car.my_role === 'temp' ? `<div class="hint"><b>임시 운전자</b>로 ${endText(car.my_ends)}까지 이 차에 온 연락을 받아요. 연락 내역은 본 차주도 볼 수 있어요.</div>` : ''}
       <div class="carline" style="margin-top:14px">${plateHTML(car.plate, 'mid')}<span>${car.nickname ? `<b>${esc(car.nickname)}</b> · ` : ''}${esc(carDesc(car))}</span></div>
@@ -323,7 +326,8 @@ const W = {
     const mm = myMem(), owner = car.my_role === 'owner', full = isFull(), live = members.filter(liveMem).length;
     const SR = (k, v, act, btn) => `<div class="setrow"><div><span class="k">${k}</span><span class="v">${v}</span></div>${act ? `<button data-act="${act}">${btn}</button>` : ''}</div>`;
     const DL = [0, 10, 20, 30, 40, 50, 60], d = car.call_delay ?? 30;
-    const pTxt = { on: '켜짐 · 요청이 오면 진동과 함께 알려 드려요', denied: '차단됨 · 폰 설정 → 앱 → 저기요(또는 크롬) → 알림에서 허용해 주세요', unsupported: '이 브라우저는 알림을 지원하지 않아요' }[pState] || '꺼짐 · 켜야 앱을 닫아도 요청을 받아요';
+    const native = isNativeApp();
+    const pTxt = native ? (pState === 'on' ? '켜짐 · 요청이 오면 전화처럼 울려요' : '꺼짐 · 휴대폰 설정 → 애플리케이션 → 저기요 → 알림을 허용해 주세요') : { on: '켜짐 · 요청이 오면 진동과 함께 알려 드려요', denied: '차단됨 · 폰 설정 → 앱 → 저기요(또는 크롬) → 알림에서 허용해 주세요', unsupported: '이 브라우저는 알림을 지원하지 않아요' }[pState] || '꺼짐 · 켜야 앱을 닫아도 요청을 받아요';
     return `${OBAR(carChip())}
       <h2 class="big" style="margin-top:8px">관리</h2>
       <div class="h">차량 관리</div>
@@ -337,9 +341,10 @@ const W = {
       <div class="chips c4" style="margin-top:8px">${DL.map(x => `<button class="chip${d === x ? ' on' : ''}" data-act="set-delay" data-k="${x}">${x === 0 ? '바로' : x + '초'}</button>`).join('')}</div>
       <p class="muted" style="margin-top:6px">지금 설정: ${d === 0 ? '처음부터 전화 걸기 가능' : `${d}초 안에 답이 없으면 전화 걸기 가능`}</p>` : ''}
       <div class="h">알림 설정</div>
-      ${SR('폰 알림', pTxt, pState === 'on' ? '' : 'enable-push', '켜기')}
-      ${isSamsung && pState !== 'on' ? `<div class="warnbox"><b>삼성 인터넷으로 실행되고 있어 알림이 오지 않아요.</b><br>휴대폰 <b>설정 → 애플리케이션 → 기본 앱 선택 → 브라우저 앱</b>을 <b>Chrome</b>으로 바꾼 뒤, 저기요 앱을 완전히 닫았다가 다시 열고 [켜기]를 눌러 주세요.</div>` : ''}
-      <p class="muted" id="o-pdiag" style="font-size:11.5px;line-height:1.5;margin-top:2px"></p>
+      ${SR('폰 알림', pTxt, pState === 'on' || native ? '' : 'enable-push', '켜기')}
+      ${native && localStorage.getItem('jg-fs') === '0' ? '<div class="tipbox">잠금화면에서도 전화처럼 크게 띄우려면 휴대폰 설정 → 애플리케이션 → 저기요 → <b>전체 화면 알림 허용</b>을 켜 주세요.</div>' : ''}
+      ${!native && isSamsung && pState !== 'on' ? `<div class="warnbox"><b>삼성 인터넷으로 실행되고 있어 알림이 오지 않아요.</b><br>휴대폰 <b>설정 → 애플리케이션 → 기본 앱 선택 → 브라우저 앱</b>을 <b>Chrome</b>으로 바꾼 뒤, 저기요 앱을 완전히 닫았다가 다시 열고 [켜기]를 눌러 주세요.</div>` : ''}
+      ${native ? '' : '<p class="muted" id="o-pdiag" style="font-size:11.5px;line-height:1.5;margin-top:2px"></p>'}
       ${testUntil > Date.now() ? `<div class="okline" id="o-test">지금 홈 화면으로 나가 보세요 · <b id="o-test-n">${Math.ceil((testUntil - Date.now()) / 1000)}</b>초 뒤 시험 알림이 울려요</div>`
         : `<button class="btn soft sm" data-act="test-delay">10초 뒤 시험 알림 받기</button>
       <p class="muted" style="margin-top:6px;line-height:1.5">누른 뒤 홈 화면으로 나가 보세요. 10초 뒤 알림이 울리면 준비 완료예요.</p>`}
@@ -812,7 +817,7 @@ async function doReply(k, fromNoti) {
   vib(0);
   const data = await updActive({ status: 'replied', reply: k, replied_at: active.replied_at || new Date().toISOString() });
   if (!data) return;
-  active = data; render();
+  active = data; render(); notify('stop', data.id);
   if (fromNoti) toast(`“${REP(k).t}” 답장을 보냈어요`);
 }
 async function resolveReq() {
@@ -825,7 +830,7 @@ async function forwardTo(uid) {
   const rid = active.id, name = nameOfUid(uid);
   const { error } = await sb.rpc('forward_request', { rid, to_uid: uid });
   if (error) { toast('넘기지 못했어요: ' + errText(error)); return; }
-  notify('fwd', rid);
+  notify('fwd', rid); notify('stop', rid, { also: [me.id], onlyAlso: true });
   clearActive(); ov = null; toast(`${name}님에게 넘겼어요. ${name}님 폰이 울려요`, 3500);
   await loadActive(); render();
 }
@@ -1015,7 +1020,7 @@ document.addEventListener('click', async e => {
     case 'su-push': {
       const r = await enablePush(me.id);
       su.push = r.ok ? 'on' : 'off'; su.pushMsg = r.ok ? '✓ 알림이 켜졌어요. 시험 알림을 보내 보세요.' : pushWhy(r.why);
-      pState = await pushState(); renderOv(); break;
+      pState = await refreshP(); renderOv(); break;
     }
     case 'test-push': {
       const r = await notify('test');
@@ -1023,7 +1028,7 @@ document.addEventListener('click', async e => {
       if (ov === 'signup') { su.pushMsg = msg; renderOv(true); } else toast(msg, 4000);
       break;
     }
-    case 'enable-push': { const r = await enablePush(me.id); pState = await pushState(); toast(r.ok ? '알림이 켜졌어요. 관리 탭에서 시험 알림을 받아 보세요' : pushWhy(r.why), 4500); render(true); break; }
+    case 'enable-push': { const r = await enablePush(me.id); pState = await refreshP(); toast(r.ok ? '알림이 켜졌어요. 관리 탭에서 시험 알림을 받아 보세요' : pushWhy(r.why), 4500); render(true); break; }
     /* 차량 전환 · 함께 쓰기 */
     case 'cars': ov = 'cars'; renderOv(); break;
     case 'car-pick': {
@@ -1066,7 +1071,7 @@ document.addEventListener('click', async e => {
     }
     /* 초대 수락 */
     case 'jn-call': join.none = k === 'none'; renderOv(); break;
-    case 'jn-push': { const r = await enablePush(me.id); pState = await pushState(); toast(r.ok ? '알림이 켜졌어요' : pushWhy(r.why), 4500); renderOv(); break; }
+    case 'jn-push': { const r = await enablePush(me.id); pState = await refreshP(); toast(r.ok ? '알림이 켜졌어요' : pushWhy(r.why), 4500); renderOv(); break; }
     case 'jn-ok': await acceptJoin(); break;
     /* 요청 넘기기 */
     case 'fwd': await loadMembers(); ov = 'fwd'; renderOv(); break;
@@ -1126,7 +1131,7 @@ document.addEventListener('click', async e => {
       car.call_delay = v; toast(v === 0 ? '요청자가 처음부터 전화할 수 있어요' : `${v}초 안에 답이 없을 때만 전화 걸기가 열려요`); render(true); break;
     }
     case 'test-delay': {
-      if (pState !== 'on') { const r0 = await enablePush(me.id); pState = await pushState(); if (!r0.ok) { toast(pushWhy(r0.why), 4500); render(true); break; } }
+      if (pState !== 'on') { const r0 = await enablePush(me.id); pState = await refreshP(); if (!r0.ok) { toast(pushWhy(r0.why), 4500); render(true); break; } }
       const r = await notify('test', null, { delay: 10 });
       if (r?.error) { toast('시험 알림을 보내지 못했어요: ' + r.error, 4000); break; }
       if (!r?.subs) { toast('이 폰의 알림 구독이 없어요. 알림을 먼저 켜 주세요', 4000); break; }
@@ -1136,7 +1141,7 @@ document.addEventListener('click', async e => {
     case 'tab':
       if (k === 'home') { view = 'home'; rec = null; render(); scrollTo(0, 0); }
       else if (k === 'records') await openRecords(0);
-      else if (k === 'manage') { await loadMembers(); pState = await pushState(); view = 'manage'; render(); scrollTo(0, 0); }
+      else if (k === 'manage') { await loadMembers(); pState = await refreshP(); view = 'manage'; render(); scrollTo(0, 0); }
       else { if (!pk) pk = freshPk(); pkShow = 2; view = 'parking'; render(); scrollTo(0, 0); loadParks().then(() => { if (view === 'parking') render(true); }); }
       break;
     case 'pk-place': pk.place = b.dataset.k; render(true); break;

@@ -31,6 +31,35 @@ const setText = (s, v) => $$(s).forEach(e => { if (e.textContent !== String(v)) 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isSamsung = /SamsungBrowser/.test(navigator.userAgent);
+/* 안드로이드 정식 앱(Firebase 알림): 앱이 시작 주소에 ?fcm=토큰&np=알림허용(1/0)&fs=전체화면허용(1/0) 을 붙여 줌 */
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('fcm')) return;
+  try {
+    localStorage.setItem('jg-fcm', q.get('fcm'));
+    localStorage.setItem('jg-np', q.get('np') || '1');
+    localStorage.setItem('jg-fs', q.get('fs') || '1');
+  } catch (e) { }
+  ['fcm', 'np', 'fs', 'app'].forEach(k => q.delete(k));
+  history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
+})();
+const nativeToken = () => { try { return localStorage.getItem('jg-fcm') || ''; } catch (e) { return ''; } };
+const isNativeApp = () => !!nativeToken();
+/* 앱 알림 등록: 서버에 FCM 토큰 저장 + 이 폰의 웹 알림 구독은 정리(중복 알림 방지) */
+async function registerFcm(uid) {
+  const t = nativeToken(); if (!t) return false;
+  const ep = 'fcm:' + t;
+  const { data } = await sb.from('push_subs').select('id').eq('endpoint', ep).eq('user_id', uid).limit(1);
+  if (!data?.length) {
+    await sb.from('push_subs').delete().eq('endpoint', ep);
+    await sb.from('push_subs').insert({ endpoint: ep, sub: { fcm: t }, user_id: uid });
+  }
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration(); const s = reg && await reg.pushManager.getSubscription();
+    if (s) { await sb.from('push_subs').delete().eq('endpoint', s.endpoint); await s.unsubscribe(); }
+  } catch (e) { }
+  return true;
+}
 const isMobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || isIOS;
 const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const canVib = () => !!navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive);

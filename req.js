@@ -467,7 +467,7 @@ document.addEventListener('click', async e => {
     case 'send': await send(); break;
     case 'cancel':
       if (!cur || !confirm('호출을 취소할까요? 차주 폰의 알림이 멈춰요.')) return;
-      await updateCur({ status: 'cancelled' }); break;
+      { const rid0 = cur.id; await updateCur({ status: 'cancelled' }); notify('stop', rid0); } break;
     case 'fb': {
       const code = k;
       await updateCur({ status: 'ringing', reply: null, feedback: code, feedback_at: new Date().toISOString(), resolve_req_at: null },
