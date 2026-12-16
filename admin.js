@@ -78,7 +78,7 @@ function inqView() {
     <div class="split">
       <div class="card" style="overflow:hidden">${list.length ? `<table><thead><tr><th>번호</th><th>종류</th><th>내용</th><th>상태</th><th>접수</th></tr></thead><tbody>
         ${list.map(x => `<tr data-act="inq-sel" data-k="${x.id}" class="${x.id === inqSel ? 'sel' : ''}"><td class="num">${x.id}</td><td><span class="tag gray">${KL[x.kind]}</span></td>
-          <td class="clip">${x.plate ? `<b>${esc(x.plate)}</b> · ` : ''}${esc(x.body)}</td><td><span class="tag ${x.status}">${IST[x.status]}</span>${x.reply ? ' <span class="muted" title="답변함">↩</span>' : ''}</td><td class="muted">${ago(x.created_at)}</td></tr>`).join('')}
+          <td class="clip">${x.plate ? `<b>${esc(x.plate)}</b> · ` : ''}${(x.files || []).length ? `<span title="스크린샷 ${x.files.length}장">🖼 </span>` : ''}${esc(x.body)}</td><td><span class="tag ${x.status}">${IST[x.status]}</span>${x.reply ? ' <span class="muted" title="답변함">↩</span>' : ''}</td><td class="muted">${ago(x.created_at)}</td></tr>`).join('')}
         </tbody></table>` : '<div class="empty">해당하는 문의가 없어요</div>'}</div>
       <div class="card detail">${sel ? inqDetail(sel) : '<div class="empty">왼쪽에서 문의를 골라 주세요</div>'}</div>
     </div>`;
@@ -87,6 +87,7 @@ function inqDetail(x) {
   return `<div class="row"><span class="tag gray">${KL[x.kind]}</span><span class="tag ${x.status}">${IST[x.status]}</span><b style="margin-left:auto">#${x.id}</b></div>
     ${x.plate ? `<div class="h">차량번호</div><div><b>${esc(x.plate)}</b>${x.claim_id ? ` · <a href="#claims" data-act="go-claim" data-k="${x.claim_id}">신고 #${x.claim_id} 보기</a>` : ''}</div>` : ''}
     <div class="h">내용</div><div class="body">${esc(x.body)}</div>
+    ${(x.files || []).length ? `<div class="h">스크린샷 ${x.files.length}장 <span class="muted">(누르면 크게)</span></div><div class="shots">${x.files.map((p, i) => clUrls[p] ? `<img src="${clUrls[p]}" alt="스크린샷 ${i + 1}" data-act="zoom">` : '<div class="nophoto">불러오는 중</div>').join('')}</div>` : ''}
     <div class="h">보낸 사람</div><div class="meta">답변 이메일: ${x.contact ? `<a href="mailto:${esc(x.contact)}">${esc(x.contact)}</a>` : '없음 (앱 내 답변만)'}<br>계정: ${esc(x.uid.slice(0, 8))}… · 접수 ${dt(x.created_at)}${x.app_info ? `<br>환경: ${esc(x.app_info)}` : ''}</div>
     <div class="h">답변 (사용자 앱 '내 문의 내역'에 보임)</div>
     <textarea id="inq-reply" maxlength="2000" placeholder="답변을 적어 주세요">${esc(x.reply || '')}</textarea>
@@ -103,6 +104,11 @@ async function loadClaims() {
   if (clF === 'active') q = q.in('status', ['need_photo', 'wait_owner', 'review']); else if (clF !== 'all') q = q.eq('status', clF);
   const { data, error } = await q; if (error) throw error;
   clList = data || [];
+}
+async function fileUrls(paths, bucket) {
+  const ps = (paths || []).filter(p => !clUrls[p]); if (!ps.length) return;
+  const { data } = await sb.storage.from(bucket).createSignedUrls(ps, 3600);
+  (data || []).forEach(d => { if (d.signedUrl) clUrls[d.path] = d.signedUrl; });
 }
 async function claimUrls(c) {
   const ps = [c.c_photo, c.r_photo].filter(Boolean).filter(p => !clUrls[p]); if (!ps.length) return;
@@ -176,7 +182,7 @@ function annView() {
 async function show(reload) {
   try {
     if (!S || reload) await loadStats();
-    if (tab === 'inq' && (reload || !inqList.length)) await loadInq();
+    if (tab === 'inq') { if (reload || !inqList.length) await loadInq(); const s = inqList.find(x => x.id === inqSel); if (s) await fileUrls(s.files, 'inquiry-files'); }
     if (tab === 'claims') { if (reload || !clList.length) await loadClaims(); const s = clList.find(x => x.id === clSel); if (s) await claimUrls(s); }
     if (tab === 'users' && (reload || !users.length)) await loadUsers();
     if (tab === 'cars' && (reload || !carsL.length)) await loadCars();

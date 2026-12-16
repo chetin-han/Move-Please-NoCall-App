@@ -17,7 +17,9 @@ const POSE_EMOJI = { 가위: '✌️', 바위: '✊', 보: '🖐️' };
 
 let inq = null, inqs = null, clm = null, myClaims = [], boardBack = null;
 
-const freshInq = (kind, plate) => ({ kind: kind || 'bug', plate: plate || '', body: '', contact: me?.email || '', info: (kind || 'bug') === 'bug', saving: false });
+const freshInq = (kind, plate) => ({ kind: kind || 'bug', plate: plate || '', body: '', contact: me?.email || '', info: (kind || 'bug') === 'bug', files: [], saving: false });
+const SHOT_MAX = 3;
+const dropShots = f => { (f?.files || []).forEach(x => URL.revokeObjectURL(x.preview)); if (f) f.files = []; };
 function appInfo() {
   const v = (() => { try { return localStorage.getItem('jg-av') || ''; } catch (e) { return ''; } })();
   return `${isNativeApp() ? '안드로이드 앱 ' + (v || '2.0') : isStandalone ? '홈 화면 앱' : '브라우저'} · ${navigator.userAgent.slice(0, 200)}`;
@@ -38,9 +40,11 @@ const boardErr = e => {
   if (m.includes('not_your_turn')) return '지금은 사진을 올릴 차례가 아니에요.';
   if (m.includes('bad_plate')) return '차량번호를 확인해 주세요 (예: 12가3456)';
   if (m.includes('login_required')) return '구글 계정으로 로그인한 뒤 이용해 주세요.';
+  if (m.includes('bad_file')) return '스크린샷을 올리지 못했어요. 다시 골라 주세요.';
+  if (/exceeded|too large|payload/i.test(m)) return '스크린샷 용량이 너무 커요. 다른 사진으로 골라 주세요.';
   return m;
 };
-const boardKey = () => JSON.stringify([ov, inq && { ...inq, body: inq.body.length, contact: '' }, inqs && inqs.items?.length, inqs?.loading, clm && { ...clm, blob: !!clm.blob, note: '' }]);
+const boardKey = () => JSON.stringify([ov, inq && { ...inq, body: inq.body.length, contact: '', files: inq.files.map(x => x.preview) }, inqs && inqs.items?.length, inqs?.loading, clm && { ...clm, blob: !!clm.blob, note: '' }]);
 
 /* ---------- 데이터 ---------- */
 async function loadMyClaims() {
@@ -51,7 +55,9 @@ const pendingForMe = () => myClaims.filter(c => !c.done && ((c.role === 'registr
 async function openInqs() {
   inqs = { items: inqs?.items || [], loading: true }; ov = 'inqs'; renderOv(true);
   const [{ data }] = await Promise.all([sb.from('inquiries').select('*').eq('uid', me.id).order('created_at', { ascending: false }).limit(50), loadMyClaims()]);
-  inqs = { items: data || [], loading: false }; if (ov === 'inqs') renderOv(true);
+  const paths = (data || []).flatMap(q => q.files || []), urls = {};
+  if (paths.length) { const { data: su } = await sb.storage.from('inquiry-files').createSignedUrls(paths, 3600); (su || []).forEach(x => { if (x.signedUrl) urls[x.path] = x.signedUrl; }); }
+  inqs = { items: data || [], urls, loading: false }; if (ov === 'inqs') renderOv(true);
 }
 function openClaim(id) {
   const c = myClaims.find(x => x.id === +id); if (!c) { toast('신고 정보를 찾지 못했어요'); return; }
@@ -59,7 +65,7 @@ function openClaim(id) {
   ov = 'claim'; renderOv(true);
 }
 function openBoard(next, from) { boardBack = from === undefined ? (ov === 'inq' || ov === 'inqs' || ov === 'claim' ? boardBack : ov) : from; next(); }
-function closeBoard() { const b = boardBack; boardBack = null; ov = b && b !== 'inq' && b !== 'inqs' && b !== 'claim' ? b : null; if (clm?.preview) URL.revokeObjectURL(clm.preview); clm = null; renderOv(true); }
+function closeBoard() { dropShots(inq); const b = boardBack; boardBack = null; ov = b && b !== 'inq' && b !== 'inqs' && b !== 'claim' ? b : null; if (clm?.preview) URL.revokeObjectURL(clm.preview); clm = null; renderOv(true); }
 
 /* ---------- 화면 ---------- */
 function inqOv() {
@@ -81,7 +87,11 @@ function inqOv() {
       : `
       <div class="h">내용</div>
       <textarea id="bd-body" maxlength="2000" style="height:150px" placeholder="${esc(ph)}">${esc(f.body)}</textarea>
-      ${f.kind === 'bug' ? `<label class="agree" style="margin-top:12px"><input type="checkbox" id="bd-info"${f.info ? ' checked' : ''}> <span>휴대폰·앱 종류 함께 보내기 <span class="muted">(원인 찾기에만 써요)</span></span></label>` : ''}`}
+      ${f.kind === 'bug' ? `<label class="agree" style="margin-top:12px"><input type="checkbox" id="bd-info"${f.info ? ' checked' : ''}> <span>휴대폰·앱 종류 함께 보내기 <span class="muted">(원인 찾기에만 써요)</span></span></label>` : ''}
+      <div class="h">스크린샷 <span class="opt-tag">선택 · 최대 ${SHOT_MAX}장</span></div>
+      <div class="photos" style="margin-top:6px">${f.files.map((x, i) => `<div class="ph"><img src="${x.preview}" alt="스크린샷 ${i + 1}"><button class="x" data-act="bd-rmshot" data-k="${i}" aria-label="스크린샷 빼기">✕</button></div>`).join('')}
+        ${f.files.length < SHOT_MAX ? `<label class="ph add">스크린샷<br>추가<input type="file" id="bd-shot" accept="image/*" multiple hidden></label>` : ''}</div>
+      <p class="muted" style="margin-top:6px;font-size:12px;line-height:1.5">전화번호·주소 같은 개인정보가 보이면 가린 뒤 올려 주세요.</p>`}
       <div class="h">답변 받을 이메일 <span class="opt-tag">선택</span></div>
       <input class="fi" id="bd-contact" type="email" maxlength="120" placeholder="비워 두면 앱의 '내 문의 내역'으로만 답해요" value="${esc(f.contact)}" autocomplete="email">
       <p class="muted" style="margin-top:10px;line-height:1.5;font-size:12px">문의 내용은 처리 후 1년 동안 보관한 뒤 삭제해요. <button class="linkbtn" data-act="doc" data-k="privacy.html">개인정보처리방침</button></p>
@@ -99,6 +109,7 @@ function inqsOv() {
     const c = claimOf(q);
     return `<div class="bdcard"><div class="bdtop"><span class="tag">${INQ_LABEL[q.kind] || '문의'}</span><span class="st ${q.status}">${c && q.status !== 'done' ? CLAIM_ST[c.status] : INQ_ST[q.status]}</span><span class="muted" style="margin-left:auto">${dateText(q.created_at)}</span></div>
       ${q.plate ? `<b>${esc(q.plate)}</b>` : ''}<p>${esc(q.body)}</p>
+      ${(q.files || []).length ? `<div class="photos" style="margin-top:8px">${q.files.map((p, i) => inqs.urls?.[p] ? `<a class="ph" href="${inqs.urls[p]}" target="_blank" rel="noopener"><img src="${inqs.urls[p]}" alt="스크린샷 ${i + 1}"></a>` : '<div class="ph"></div>').join('')}</div>` : ''}
       ${q.reply ? `<div class="bdreply"><span>관리자 답변 · ${dateText(q.replied_at || q.updated_at)}</span>${esc(q.reply).replace(/\n/g, '<br>')}</div>` : ''}</div>`;
   };
   const regDone = myClaims.filter(c => c.role === 'registrant' && (c.done || !['wait_owner'].includes(c.status)));
@@ -158,10 +169,17 @@ async function sendInq() {
       ov = 'claim'; renderOv(true); toast('신고를 접수했어요. 1일 안에 인증 사진을 올려 주세요', 3500);
       return;
     }
-    const { data, error } = await sb.from('inquiries').insert({ kind: f.kind, body: f.body.trim(), contact: f.contact.trim() || null, app_info: f.kind === 'bug' && f.info ? appInfo() : null }).select('id').single();
+    const files = [];
+    for (const x of f.files) {
+      const path = `${me.id}/${crypto.randomUUID()}.jpg`;
+      const { error: ue } = await sb.storage.from('inquiry-files').upload(path, x.blob, { contentType: 'image/jpeg' });
+      if (ue) throw ue;
+      files.push(path);
+    }
+    const { data, error } = await sb.from('inquiries').insert({ kind: f.kind, body: f.body.trim(), contact: f.contact.trim() || null, app_info: f.kind === 'bug' && f.info ? appInfo() : null, files }).select('id').single();
     if (error) throw error;
     notify('inquiry', null, { inquiry_id: data.id });
-    inq = null; toast('문의를 보냈어요. 답변은 내 문의 내역에서 볼 수 있어요', 3500); await openInqs();
+    dropShots(f); inq = null; toast('문의를 보냈어요. 답변은 내 문의 내역에서 볼 수 있어요', 3500); await openInqs();
   } catch (e) { f.saving = false; renderOv(true); toast('보내지 못했어요: ' + boardErr(e), 4500); }
 }
 async function submitClaim() {
@@ -192,6 +210,7 @@ document.addEventListener('click', async e => {
     case 'bd-close': closeBoard(); break;
     case 'bd-kind': inq.kind = k; if (k === 'bug') inq.info = true; renderOv(true); break;
     case 'bd-send': await sendInq(); break;
+    case 'bd-rmshot': { const x = inq.files.splice(+k, 1)[0]; if (x) URL.revokeObjectURL(x.preview); renderOv(true); break; }
     case 'bd-rmphoto': if (clm.preview) URL.revokeObjectURL(clm.preview); clm.blob = null; clm.preview = ''; renderOv(true); break;
     case 'bd-submit': await submitClaim(); break;
     case 'bd-cancel': {
@@ -214,6 +233,15 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'bd-info' && inq) inq.info = e.target.checked;
+  if (e.target.id === 'bd-shot' && inq) {
+    const list = [...e.target.files].slice(0, SHOT_MAX - inq.files.length);
+    if (e.target.files.length > list.length) toast(`스크린샷은 ${SHOT_MAX}장까지 올릴 수 있어요`);
+    Promise.all(list.map(f => resizeImage(f, 2000, 0.85))).then(bls => {
+      if (!inq) return;
+      bls.filter(Boolean).forEach(bl => { if (inq.files.length < SHOT_MAX) inq.files.push({ blob: bl, preview: URL.createObjectURL(bl) }); });
+      renderOv(true);
+    });
+  }
   if (e.target.id === 'bd-file' && e.target.files[0] && clm) {
     resizeImage(e.target.files[0], 1600, 0.85).then(bl => { if (!bl) return; if (clm.preview) URL.revokeObjectURL(clm.preview); clm.blob = bl; clm.preview = URL.createObjectURL(bl); renderOv(true); });
   }
