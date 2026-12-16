@@ -670,7 +670,7 @@ function vfHTML() {
         <div class="vfres" id="vf-res">${vfResHTML()}</div>`;
   return `
     <div class="h">차량번호</div>
-    <input class="fi" id="vf-plate" maxlength="12" placeholder="예: 12가 3456" value="${esc(vf.plate)}" autocomplete="off">
+    <input class="fi" id="vf-plate" maxlength="12" placeholder="예: 12가3456" value="${esc(vf.plate)}" autocomplete="off">
     ${vf.taken && vf.taken === fmtPlate(vf.plate) ? `<div class="warnbox"><b>이미 등록된 차량번호예요.</b><br>가족이 등록한 차라면 그분께 공동차주 초대를 받아 주세요.
       <br><button class="btn soft sm" style="margin-top:8px" data-act="bd-from-plate">내 차량번호인데 이미 등록돼 있어요</button></div>` : ''}
     <div class="h">애칭 <span class="opt-tag">선택</span></div>
@@ -691,7 +691,7 @@ const freshSu = add => ({ steps: add ? [1, 3, 5] : [1, 2, 3, 4, 5], i: 0, add, n
 const sstep = () => su.steps[su.i];
 const KINDS = ['승용', 'SUV', '승합', '트럭'], COLORS = ['흰색', '검정', '회색', '은색', '파랑', '빨강'];
 const plateOK = v => /^\d{2,3}[가-힣]\d{4}$/.test(String(v).replace(/\s/g, ''));
-const fmtPlate = v => { const t = String(v).replace(/\s/g, ''); return plateOK(t) ? t.slice(0, -4) + ' ' + t.slice(-4) : String(v).trim(); };
+const fmtPlate = v => String(v).replace(/\s/g, '');   // 차량번호는 띄어쓰기 없이 (예: 194노4527)
 function suOK() {
   const s = sstep();
   if (s === 1) return vfOK();
@@ -1174,7 +1174,7 @@ document.addEventListener('click', async e => {
     case 'car-del': await deleteCar(); break;
     case 'car-edit': vf = freshVf(car); ov = 'caredit'; renderOv(true); break;
     case 'ce-save': {
-      if (!vfOK()) { toast(plateOK(vf.plate) ? '모델과 색상을 골라 주세요' : '차량번호를 확인해 주세요 (예: 12가 3456)'); break; }
+      if (!vfOK()) { toast(plateOK(vf.plate) ? '모델과 색상을 골라 주세요' : '차량번호를 확인해 주세요 (예: 12가3456)'); break; }
       if (fmtPlate(vf.plate) !== car.plate && !(await plateFree())) break;
       const { error } = await sb.from('cars').update(vfPatch()).eq('id', car.id);
       if (error) { toast('저장하지 못했어요: ' + errText(error), 4500); break; }

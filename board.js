@@ -36,7 +36,7 @@ const boardErr = e => {
   if (m.includes('too_many')) return '하루에 보낼 수 있는 문의·신고 수를 넘었어요. 내일 다시 해 주세요.';
   if (m.includes('claim_expired')) return '인증 기한이 지났어요.';
   if (m.includes('not_your_turn')) return '지금은 사진을 올릴 차례가 아니에요.';
-  if (m.includes('bad_plate')) return '차량번호를 확인해 주세요 (예: 12가 3456)';
+  if (m.includes('bad_plate')) return '차량번호를 확인해 주세요 (예: 12가3456)';
   if (m.includes('login_required')) return '구글 계정으로 로그인한 뒤 이용해 주세요.';
   return m;
 };
@@ -75,7 +75,7 @@ function inqOv() {
         ② 현재 등록하신 분께도 <b>3일 안에</b> 같은 인증을 요청해요. 서로의 정보와 사진은 공개되지 않아요.<br>
         ③ 관리자가 두 사진을 비교해 결과를 알려 드려요. 사진은 판정이 끝나면 바로 지워져요.</div>
       <div class="h">차량번호</div>
-      <input class="fi" id="bd-plate" maxlength="12" placeholder="예: 12가 3456" value="${esc(f.plate)}" autocomplete="off">
+      <input class="fi" id="bd-plate" maxlength="12" placeholder="예: 12가3456" value="${esc(f.plate)}" autocomplete="off">
       <div class="h">신고 사유 <span class="opt-tag">선택</span></div>
       <textarea id="bd-body" maxlength="500" style="height:84px" placeholder="예: 지난달 산 중고차인데 이전 차주가 등록해 둔 것 같아요">${esc(f.body)}</textarea>`
       : `
