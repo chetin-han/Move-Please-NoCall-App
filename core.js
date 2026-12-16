@@ -306,67 +306,115 @@ async function stickerBlob(url) {
   return await new Promise(res => c.toBlob(res, 'image/png'));
 }
 
-/* ---------- 인쇄용 PDF: A4 일반 종이에 명함(90×50mm) QR 4장 ---------- */
+/* ---------- 인쇄용 PDF: A4 한 장에 ① 가로 105×58mm(L형 스탠드용) 2장 + ② 세로 55×85mm(포토카드 케이스용) 2장 ---------- */
 const PX = 11.811;   // 300dpi 기준 1mm
 const loadImg = src => new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
-async function cardCanvas(url) {
-  const F = 'Pretendard, "Malgun Gothic", sans-serif', mm = v => v * PX;
-  try { await Promise.all(['400 80px Gaegu', '800 40px Pretendard', '600 26px Pretendard'].map(f => document.fonts.load(f, '저기요'))); } catch (e) { }
-  const logo = await loadImg('icons/icon-512.png?v=2');
-  const c = document.createElement('canvas'); c.width = Math.round(mm(90)); c.height = Math.round(mm(50));
-  const g = c.getContext('2d'), rr = (x, y, w, h, r) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); };
-  g.fillStyle = '#ECEDE8'; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = '#1B6B4E'; g.fillRect(0, c.height - mm(1.6), c.width, mm(1.6));
-  /* 왼쪽 QR (흰 상자 + 진한 테두리) */
-  const box = 37 + 1.8 * 2, bx = mm(4), by = mm((50 - box) / 2);
-  rr(bx - mm(0.45), by - mm(0.45), mm(box + 0.9), mm(box + 0.9), mm(2.6)); g.fillStyle = '#1C211F'; g.fill();
-  rr(bx, by, mm(box), mm(box), mm(2.2)); g.fillStyle = '#fff'; g.fill();
-  const q = qrMake(url), n = q.getModuleCount(), cell = Math.floor(mm(37) / n), qs = cell * n, qx = Math.round(bx + (mm(box) - qs) / 2), qy = Math.round(by + (mm(box) - qs) / 2);
-  g.fillStyle = '#1C211F';
-  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) g.fillRect(qx + k * cell, qy + r * cell, cell, cell);
-  /* 오른쪽 글: 로고+저기요 / 노란 꼬리표 / 제목 2줄 / 설명 2줄 */
-  const tx = mm(4 + box + 4); let y = mm(8.7);
-  g.textBaseline = 'middle'; g.textAlign = 'left';
-  if (logo) { g.save(); rr(tx, y, mm(8.5), mm(8.5), mm(8.5 * 0.28)); g.clip(); g.drawImage(logo, tx, y, mm(8.5), mm(8.5)); g.restore(); }
-  g.fillStyle = '#1C211F'; g.font = `400 ${mm(7.4)}px Gaegu, ${F}`; if ('letterSpacing' in g) g.letterSpacing = `${mm(0.3)}px`; g.fillText('저기요', tx + mm(10), y + mm(4.5)); if ('letterSpacing' in g) g.letterSpacing = '0px';
-  y += mm(8.5 + 2);
-  g.font = `800 ${mm(2.3)}px ${F}`; const tag = '이동주차 요청 · 사고 알림', tw = g.measureText(tag).width, th = mm(2.3 * 1.45);
-  rr(tx, y, tw + mm(2.3 * 1.4), th, th / 2); g.fillStyle = '#F5C63B'; g.fill();
-  g.fillStyle = '#1C211F'; g.fillText(tag, tx + mm(2.3 * 0.7), y + th / 2 + 1);
-  y += th + mm(2);
-  g.font = `800 ${mm(3.5)}px ${F}`;
-  ['차를 옮겨야 하면', 'QR을 찍어 주세요'].forEach((t, i) => g.fillText(t, tx, y + mm(3.5 * 1.25) * (i + 0.5)));
-  y += mm(3.5 * 1.25 * 2 + 2);
-  g.fillStyle = '#5E6762'; g.font = `600 ${mm(2.25)}px ${F}`;
-  ['전화번호 없이 차주에게', '조심스럽게 알려 드려요'].forEach((t, i) => g.fillText(t, tx, y + mm(2.25 * 1.35) * (i + 0.5)));
-  return c;
+const CF = 'Pretendard, "Malgun Gothic", sans-serif';
+const CARD_TXT = { tag: '이동주차 요청 · 사고 알림', h1: '차를 옮겨야 하면', h2: 'QR을 찍어 주세요', sub: '전화 없이 차주에게 바로 연락돼요' };
+async function cardFonts() { try { await Promise.all(['400 80px Gaegu', '800 40px Pretendard', '700 30px Pretendard', '500 26px Pretendard'].map(f => document.fonts.load(f, '저기요 QR'))); } catch (e) { } }
+function cardKit(wmm, hmm) {
+  const c = document.createElement('canvas'); c.width = Math.round(wmm * PX); c.height = Math.round(hmm * PX);
+  const g = c.getContext('2d'), mm = v => v * PX;
+  const rr = (x, y, w, h, r) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); };
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.textBaseline = 'middle';
+  return { c, g, mm, rr };
 }
-async function headCanvas(plate) {
-  const F = 'Pretendard, "Malgun Gothic", sans-serif', mm = v => v * PX;
-  const c = document.createElement('canvas'); c.width = Math.round(mm(184)); c.height = Math.round(mm(26));
-  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.textBaseline = 'alphabetic';
-  g.fillStyle = '#1C211F'; g.font = `800 ${mm(3.9)}px ${F}`; g.fillText(`저기요 QR 명함 · 90×50mm 4장 · ${plate}`, 0, mm(4));
-  g.fillStyle = '#5E6762'; g.font = `500 ${mm(2.65)}px ${F}`; g.fillText("A4 일반 종이(두꺼울수록 좋음)에 '실제 크기(100%)'로 인쇄 → 점선을 따라 자르기", 0, mm(8.6));
-  g.fillStyle = '#1B6B4E'; g.font = `800 ${mm(3.7)}px ${F}`; g.fillText('차량 앞/뒤쪽에서 볼 수 있도록 부착해주세요.', 0, mm(16.2));
-  g.fillStyle = '#5E6762'; g.font = `500 ${mm(3.2)}px ${F}`; g.fillText('(차량 번호를 통한 최초 인증이 있어요)', 0, mm(21.2));
-  g.font = `500 ${mm(2.3)}px ${F}`; g.textAlign = 'right'; g.fillText('아래 선이 50mm인지 확인', mm(184), mm(4));
-  return c;
+/* QR 상자(흰 바탕 + 진한 테두리). x,y,box는 mm */
+function drawQR(k, url, x, y, box) {
+  const { g, mm, rr } = k, quiet = 2.4;
+  rr(mm(x - 0.5), mm(y - 0.5), mm(box + 1), mm(box + 1), mm(3)); g.fillStyle = '#1C211F'; g.fill();
+  rr(mm(x), mm(y), mm(box), mm(box), mm(2.5)); g.fillStyle = '#fff'; g.fill();
+  const q = qrMake(url), n = q.getModuleCount(), cell = Math.floor(mm(box - quiet * 2) / n), qs = cell * n;
+  const qx = Math.round(mm(x) + (mm(box) - qs) / 2), qy = Math.round(mm(y) + (mm(box) - qs) / 2);
+  g.fillStyle = '#111';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) g.fillRect(qx + c * cell, qy + r * cell, cell, cell);
+}
+/* 로고 + 저기요. cx가 있으면 가운데 정렬 */
+function drawBrand(k, logo, x, y, s, center) {
+  const { g, mm, rr } = k;
+  g.font = `400 ${mm(s * 0.95)}px Gaegu, ${CF}`; g.textAlign = 'left'; g.fillStyle = '#1C211F';
+  const tw = g.measureText('저기요').width, w = mm(s) + mm(s * 0.3) + tw, sx = center ? (mm(x) - w / 2) : mm(x);
+  if (logo) { g.save(); rr(sx, mm(y), mm(s), mm(s), mm(s * 0.28)); g.clip(); g.drawImage(logo, sx, mm(y), mm(s), mm(s)); g.restore(); }
+  g.fillText('저기요', sx + mm(s * 1.3), mm(y + s * 0.55));
+}
+/* 노란 꼬리표. 높이(mm) 반환 */
+function drawTag(k, x, y, fs, center) {
+  const { g, mm, rr } = k;
+  g.font = `800 ${mm(fs)}px ${CF}`; g.textAlign = 'left';
+  const tw = g.measureText(CARD_TXT.tag).width, w = tw + mm(fs * 1.6), h = mm(fs * 1.5), sx = center ? mm(x) - w / 2 : mm(x);
+  rr(sx, mm(y), w, h, h / 2); g.fillStyle = '#F5C63B'; g.fill();
+  g.fillStyle = '#1C211F'; g.fillText(CARD_TXT.tag, sx + mm(fs * 0.8), mm(y) + h / 2 + 1);
+  return fs * 1.5;
+}
+/* ① 가로 105×58mm — L형 투명 카드 스탠드용 (아래쪽 6mm는 스탠드 턱에 가릴 수 있어 비워 둠) */
+async function standCanvas(url) {
+  await cardFonts(); const logo = await loadImg('icons/icon-512.png?v=2');
+  const k = cardKit(105, 58), { g, mm } = k;
+  g.fillStyle = '#1B6B4E'; g.fillRect(0, 0, k.c.width, mm(1.8));
+  drawQR(k, url, 4.5, 5, 46.5);
+  const tx = 56.5;
+  drawBrand(k, logo, tx, 5.2, 6.4);
+  drawTag(k, tx, 14.2, 2.45);
+  g.textAlign = 'left'; g.fillStyle = '#1C211F'; g.font = `800 ${mm(4.9)}px ${CF}`;
+  g.fillText(CARD_TXT.h1, mm(tx), mm(25.3)); g.fillText(CARD_TXT.h2, mm(tx), mm(31.6));
+  g.fillStyle = '#1B6B4E'; g.font = `800 ${mm(3.3)}px ${CF}`;
+  g.fillText('전화 없이 차주에게', mm(tx), mm(40.6)); g.fillText('바로 연락돼요', mm(tx), mm(45.4));
+  return k.c;
+}
+/* ② 세로 55×85mm — 포토카드 케이스용 */
+async function photoCanvas(url) {
+  await cardFonts(); const logo = await loadImg('icons/icon-512.png?v=2');
+  const k = cardKit(55, 85), { g, mm } = k;
+  g.fillStyle = '#1B6B4E'; g.fillRect(0, 0, k.c.width, mm(1.8));
+  drawBrand(k, logo, 27.5, 4.6, 6.2, true);
+  drawTag(k, 27.5, 12.6, 2.35, true);
+  drawQR(k, url, 4.5, 19.2, 46);
+  g.textAlign = 'center'; g.fillStyle = '#1C211F'; g.font = `800 ${mm(4.3)}px ${CF}`;
+  g.fillText(CARD_TXT.h1, mm(27.5), mm(69.6)); g.fillText(CARD_TXT.h2, mm(27.5), mm(75.1));
+  g.fillStyle = '#1B6B4E'; g.font = `800 ${mm(2.85)}px ${CF}`;
+  g.fillText(CARD_TXT.sub, mm(27.5), mm(80.6));
+  return k.c;
+}
+/* 글 상자(안내문) — lines: [텍스트, 'b'|'t'|'s'] */
+function noteCanvas(wmm, hmm, lines, boxed) {
+  const k = cardKit(wmm, hmm), { g, mm, rr } = k;
+  if (boxed) { rr(0, 0, k.c.width, k.c.height, mm(2.5)); g.fillStyle = '#F2F4F1'; g.fill(); }
+  const pad = boxed ? 4 : 0, maxw = mm(wmm - pad * 2); let y = boxed ? 4 : 0;
+  g.textAlign = 'left'; g.textBaseline = 'top';
+  lines.forEach(([t, st]) => {
+    const fs = st === 'b' ? 3.3 : st === 'h' ? 3.6 : 2.65, lh = fs * 1.45;
+    g.font = `${st === 's' ? 500 : 800} ${mm(fs)}px ${CF}`; g.fillStyle = st === 's' ? '#4A524E' : st === 'h' ? '#1C211F' : '#1B6B4E';
+    const bullet = st === 's' && t.startsWith('· '), body = bullet ? t.slice(2) : t, ind = bullet ? g.measureText('· ').width : 0;
+    let line = '', first = true;
+    const flush = () => { g.fillText((first && bullet ? '· ' : '') + line, mm(pad) + (first ? 0 : ind), mm(y)); y += lh; line = ''; first = false; };
+    for (const ch of body) { if (g.measureText(line + ch).width > maxw - ind && line) { const sp = line.lastIndexOf(' '); if (sp > 0) { const rest = line.slice(sp + 1); line = line.slice(0, sp); flush(); line = rest; } else flush(); } line += ch; }
+    if (line) flush();
+    y += st === 's' ? 0.6 : 1.2;
+  });
+  return k.c;
 }
 async function stickerPDF(url, plate) {
   if (!window.jspdf) await loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
+  await cardFonts();
   const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
-  const head = await headCanvas(plate), card = await cardCanvas(url);
-  doc.addImage(head.toDataURL('image/png'), 'PNG', 13, 7, 184, 26, 'head', 'FAST');
-  doc.setDrawColor(28, 33, 31); doc.setLineWidth(0.25);   // 50mm 확인선 (오른쪽 위)
-  doc.line(147, 13.5, 197, 13.5); doc.line(147, 12, 147, 13.5); doc.line(197, 12, 197, 13.5);
-  const img = card.toDataURL('image/png'), X0 = 13, Y0 = 38, W = 90, H = 50, GAP = 4;
-  doc.setDrawColor(150, 160, 155); doc.setLineWidth(0.2); doc.setLineDashPattern([1.2, 0.8], 0);
-  for (let r = 0; r < 2; r++) for (let k = 0; k < 2; k++) {
-    const x = X0 + k * (W + GAP), y = Y0 + r * (H + GAP);
-    doc.addImage(img, 'PNG', x, y, W, H, 'card', 'FAST');
-    doc.rect(x, y, W, H);
-  }
+  const put = (cv, x, y, w, h, alias) => doc.addImage(cv.toDataURL('image/png'), 'PNG', x, y, w, h, alias, 'FAST');
+  /* 머리글 + 50mm 확인선 */
+  put(noteCanvas(140, 22, [[`저기요 QR 카드 · ${plate}`, 'h'], ["A4 종이에 '실제 크기(100%)'로 컬러 인쇄 → 점선을 따라 자르기", 's'], ['두 가지 중 편한 방법으로, 차 밖에서 앞유리 너머로 보이게 두세요.', 'b'], ['(차량 번호를 통한 최초 인증이 있어요)', 's']]), 13, 9, 140, 22, 'head');
+  put(noteCanvas(50, 5, [['아래 선이 50mm인지 확인', 's']]), 160, 9, 50, 5, 'chk');
+  doc.setDrawColor(28, 33, 31); doc.setLineWidth(0.25);
+  doc.line(147, 15.5, 197, 15.5); doc.line(147, 14, 147, 15.5); doc.line(197, 14, 197, 15.5);
+  /* ① 가로형 */
+  put(noteCanvas(184, 9, [['① 가로형 105×58mm · L형 투명 카드 스탠드용', 'h'], ['스탠드에 끼워 운전석 앞 대시보드에 세워 주세요. 글자가 앞유리 쪽(밖)을 향하게.', 's']]), 13, 34, 184, 9, 'l1');
+  const stand = await standCanvas(url), photo = await photoCanvas(url);
+  const dash = () => { doc.setDrawColor(150, 160, 155); doc.setLineWidth(0.2); doc.setLineDashPattern([1.2, 0.8], 0); };
+  const card = (cv, alias, x, y, w, h) => { put(cv, x, y, w, h, alias); dash(); doc.rect(x, y, w, h); doc.setLineDashPattern([], 0); };
+  card(stand, 'stand', 13, 45, 105, 58); card(stand, 'stand', 13, 107, 105, 58);
+  put(noteCanvas(64, 44, [['놓는 위치 · 주의', 'h'], ['· 밖에서 앞유리 너머로 QR이 보이는 곳', 's'], ['· 와이퍼·블랙박스·햇빛가리개에 가리지 않게', 's'], ['· 반짝이는(유광) 종이는 유리 반사로 QR이 잘 안 찍힐 수 있어요', 's'], ['· 여름 대시보드는 아주 뜨거워요. 휘거나 색이 바래면 다시 인쇄해 주세요', 's'], ['다 두었으면 차 밖에서 폰으로 한 번 찍어 보세요', 'b']], true), 133, 45, 64, 44, 'n1');
+  /* ② 세로형 */
+  put(noteCanvas(184, 9, [['② 세로형 55×85mm · 포토카드 케이스용', 'h'], ['일반 포토카드(55×85mm) 케이스에 넣고, 케이스 뒷면 가장자리에 양면테이프를 붙여 고정해 주세요.', 's']]), 13, 172, 184, 9, 'l2');
+  card(photo, 'photo', 13, 183, 55, 85); card(photo, 'photo', 73, 183, 55, 85);
+  put(noteCanvas(64, 30, [['인쇄 팁', 'h'], ['· 컬러로, 실제 크기(100%)로 인쇄', 's'], ['· 두꺼운 무광 종이(160g 이상)를 권해요', 's'], ['· 레이저 프린터 인쇄가 햇빛에 덜 바래요', 's'], ['· 자를 때는 점선 바로 안쪽을 따라 자르면 깔끔해요', 's']], true), 133, 183, 64, 30, 'n2');
   return doc.output('blob');
 }
 
