@@ -306,7 +306,7 @@ async function stickerBlob(url) {
   return await new Promise(res => c.toBlob(res, 'image/png'));
 }
 
-/* ---------- 인쇄용 PDF: A4 한 장에 ① 가로 105×58mm(L형 스탠드용) 2장 + ② 세로 55×85mm(포토카드 케이스용) 2장 ---------- */
+/* ---------- 인쇄용 PDF: A4 한 장에 ① 가로 105×58mm(L형 스탠드용, 반 접는 두 겹) 1장 + ② 세로 55×85mm(포토카드 케이스용) 2장 ---------- */
 const PX = 11.811;   // 300dpi 기준 1mm
 const loadImg = src => new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
@@ -405,16 +405,21 @@ async function stickerPDF(url, plate) {
   doc.setDrawColor(28, 33, 31); doc.setLineWidth(0.25);
   doc.line(147, 15.5, 197, 15.5); doc.line(147, 14, 147, 15.5); doc.line(197, 14, 197, 15.5);
   /* ① 가로형 */
-  put(noteCanvas(184, 9, [['① 가로형 105×58mm · L형 투명 카드 스탠드용', 'h'], ['스탠드에 끼워 운전석 앞 대시보드에 세워 주세요. 글자가 앞유리 쪽(밖)을 향하게.', 's']]), 13, 34, 184, 9, 'l1');
+  put(noteCanvas(184, 9, [['① 가로형 105×58mm · L형 투명 카드 스탠드용 (반 접어 두 겹)', 'h'], ['바깥 점선을 자르고 가운데 접는 선을 따라 뒤로 반 접은 뒤, 스탠드에 끼워 운전석 앞에 세워 주세요. 글자가 앞유리 쪽(밖)을 향하게.', 's']]), 13, 34, 184, 9, 'l1');
   const stand = await standCanvas(url), photo = await photoCanvas(url);
   const dash = () => { doc.setDrawColor(150, 160, 155); doc.setLineWidth(0.2); doc.setLineDashPattern([1.2, 0.8], 0); };
   const card = (cv, alias, x, y, w, h) => { put(cv, x, y, w, h, alias); dash(); doc.rect(x, y, w, h); doc.setLineDashPattern([], 0); };
-  card(stand, 'stand', 13, 45, 105, 58); card(stand, 'stand', 13, 107, 105, 58);
-  put(noteCanvas(64, 44, [['놓는 위치 · 주의', 'h'], ['· 밖에서 앞유리 너머로 QR이 보이는 곳', 's'], ['· 와이퍼·블랙박스·햇빛가리개에 가리지 않게', 's'], ['· 반짝이는(유광) 종이는 유리 반사로 QR이 잘 안 찍힐 수 있어요', 's'], ['· 여름 대시보드는 아주 뜨거워요. 휘거나 색이 바래면 다시 인쇄해 주세요', 's'], ['다 두었으면 차 밖에서 폰으로 한 번 찍어 보세요', 'b']], true), 133, 45, 64, 44, 'n1');
+  /* 위 칸 = 접히는 뒷면(빈칸), 아래 칸 = 앞면. 접힌 쪽이 위라 스탠드 턱에 두 겹이 함께 끼워짐 */
+  put(noteCanvas(105, 6, [['↓ 가운데 접는 선을 따라 뒤로 접어 주세요 (이 칸은 뒷면)', 's']]), 30, 71, 105, 6, 'back');
+  put(stand, 13, 103, 105, 58, 'stand');
+  dash(); doc.rect(13, 45, 105, 116); doc.setLineDashPattern([], 0);
+  doc.setDrawColor(27, 107, 78); doc.setLineWidth(0.3); doc.setLineDashPattern([4, 1.2, 0.6, 1.2], 0); doc.line(13, 103, 118, 103); doc.setLineDashPattern([], 0);
+  put(noteCanvas(14, 5, [['접는 선', 'b']]), 119.5, 100.6, 14, 5, 'fold');
+  put(noteCanvas(64, 40, [['놓는 위치 · 주의', 'h'], ['· 밖에서 앞유리 너머로 QR이 보이는 곳', 's'], ['· 와이퍼·블랙박스·햇빛가리개에 가리지 않게', 's'], ['· 여름 대시보드는 아주 뜨거워요. 휘거나 색이 바래면 다시 인쇄해 주세요', 's'], ['다 두었으면 차 밖에서 폰으로 한 번 찍어 보세요', 'b']], true), 133, 45, 64, 40, 'n1');
   /* ② 세로형 */
   put(noteCanvas(184, 9, [['② 세로형 55×85mm · 포토카드 케이스용', 'h'], ['일반 포토카드(55×85mm) 케이스에 넣고, 케이스 뒷면 가장자리에 양면테이프를 붙여 고정해 주세요.', 's']]), 13, 172, 184, 9, 'l2');
   card(photo, 'photo', 13, 183, 55, 85); card(photo, 'photo', 73, 183, 55, 85);
-  put(noteCanvas(64, 30, [['인쇄 팁', 'h'], ['· 컬러로, 실제 크기(100%)로 인쇄', 's'], ['· 두꺼운 무광 종이(160g 이상)를 권해요', 's'], ['· 레이저 프린터 인쇄가 햇빛에 덜 바래요', 's'], ['· 자를 때는 점선 바로 안쪽을 따라 자르면 깔끔해요', 's']], true), 133, 183, 64, 30, 'n2');
+  put(noteCanvas(64, 35, [['인쇄 팁', 'h'], ['· 컬러로, 실제 크기(100%)로 인쇄', 's'], ['· 일반 A4 종이도 괜찮아요. 가로형은 반 접어 두 겹으로 써요', 's'], ['· 레이저 프린터 인쇄가 햇빛에 덜 바래요', 's'], ['· 반짝이는(유광) 종이보다 무광이 QR이 잘 찍혀요', 's']], true), 133, 183, 64, 35, 'n2');
   return doc.output('blob');
 }
 
